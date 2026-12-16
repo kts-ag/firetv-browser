@@ -1,0 +1,1230 @@
+package com.firetv.browser
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.os.Bundle
+import android.view.KeyEvent
+import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.ProxyConfig
+import androidx.webkit.ProxyController
+import androidx.webkit.WebViewFeature
+import com.firetv.browser.adblock.AdBlockEngine
+import com.firetv.browser.adblock.BookmarkStore
+import com.firetv.browser.adblock.CustomFilterStore
+import com.firetv.browser.ui.CursorOverlayView
+import com.firetv.browser.vpn.LocalProxyRelay
+import com.firetv.browser.vpn.ProxyProtocol
+import com.firetv.browser.vpn.ProxyServerProfile
+import com.firetv.browser.vpn.ProxyServerStore
+import org.json.JSONObject
+import java.net.URLEncoder
+import java.util.concurrent.Executor
+
+data class PickedElementInfo(
+    val tag: String,
+    val specificSelector: String,
+    val broadSelector: String,
+    val matchCount: Int,
+    val iframeSrc: String
+)
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var fullscreenContainer: FrameLayout
+    private lateinit var cursorOverlay: CursorOverlayView
+    private lateinit var progressBar: ProgressBar
+    private lateinit var modeBadge: TextView
+
+    private lateinit var toolbarPanel: LinearLayout
+    private lateinit var urlInput: EditText
+    private lateinit var btnBack: Button
+    private lateinit var btnForward: Button
+    private lateinit var btnReload: Button
+    private lateinit var btnHome: Button
+    private lateinit var btnGo: Button
+    private lateinit var btnCloseToolbar: Button
+    private lateinit var btnModeToggle: Button
+    private lateinit var btnPicker: Button
+    private lateinit var btnFilterManager: Button
+    private lateinit var btnVpnManager: Button
+    private lateinit var btnDesktopToggle: Button
+    private lateinit var btnBookmarkAdd: Button
+
+    private lateinit var pickerHud: LinearLayout
+    private lateinit var pickerInfoText: TextView
+    private lateinit var btnPickerCancel: Button
+
+    private lateinit var pickerConfirmBar: LinearLayout
+    private lateinit var pickerSelectedText: TextView
+    private lateinit var btnBlockSpecific: Button
+    private lateinit var btnBlockBroad: Button
+    private lateinit var btnExpandParent: Button
+    private lateinit var btnBlockIframeDomain: Button
+    private lateinit var btnPickerConfirmCancel: Button
+
+    private lateinit var homePanel: LinearLayout
+    private lateinit var homeSearchInput: EditText
+    private lateinit var btnHomeSearchGo: Button
+    private lateinit var bookmarksContainer: LinearLayout
+    private lateinit var btnHomeVpn: Button
+    private lateinit var btnHomeResumeWeb: Button
+
+    private lateinit var filterPanel: LinearLayout
+    private lateinit var btnCloseFilterPanel: Button
+    private lateinit var btnToggleAdBlock: Button
+    private lateinit var btnToggleWhitelist: Button
+    private lateinit var customDomainInput: EditText
+    private lateinit var btnAddCustomDomain: Button
+    private lateinit var filterRulesContainer: LinearLayout
+
+    private lateinit var vpnPanel: LinearLayout
+    private lateinit var btnVpnDisconnect: Button
+    private lateinit var btnCloseVpnPanel: Button
+    private lateinit var vpnStatusText: TextView
+    private lateinit var btnVpnProtocolToggle: Button
+    private lateinit var vpnLabelInput: EditText
+    private lateinit var vpnHostInput: EditText
+    private lateinit var vpnPortInput: EditText
+    private lateinit var vpnUserInput: EditText
+    private lateinit var vpnPassInput: EditText
+    private lateinit var btnVpnAddServer: Button
+    private lateinit var btnVpnBulkToggle: Button
+    private lateinit var vpnBulkContainer: LinearLayout
+    private lateinit var vpnBulkInput: EditText
+    private lateinit var btnVpnBulkImport: Button
+    private lateinit var vpnServersContainer: LinearLayout
+
+    private lateinit var filterStore: CustomFilterStore
+    private lateinit var adBlockEngine: AdBlockEngine
+    private lateinit var bookmarkStore: BookmarkStore
+    private lateinit var proxyStore: ProxyServerStore
+    private lateinit var proxyRelay: LocalProxyRelay
+
+    private var selectedProxyProtocol = ProxyProtocol.SOCKS5
+    private var activeVpnProfile: ProxyServerProfile? = null
+
+    private var scrollMode = false
+    private var pickerActive = false
+    private var pickedInfo: PickedElementInfo? = null
+    private var hasLoadedAnyPage = false
+    private var customFullscreenView: View? = null
+    private var customFullscreenCallback: WebChromeClient.CustomViewCallback? = null
+
+    private var lastDpadKey = -1
+    private var dpadRepeatBoost = 1f
+    private var lastDpadTimeMs = 0L
+
+    private val desktopUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        filterStore = CustomFilterStore(this)
+        adBlockEngine = AdBlockEngine(filterStore).apply { loadBuiltInHosts(this@MainActivity) }
+        bookmarkStore = BookmarkStore(this)
+        proxyStore = ProxyServerStore(this)
+        proxyRelay = LocalProxyRelay()
+
+        bindViews()
+        setupWebView()
+        setupListeners()
+        renderBookmarks()
+        proxyStore.getActiveServer()?.let { saved ->
+            activateVpnProfile(saved, reloadWeb = false)
+        }
+        updateUiStates()
+    }
+
+    override fun onDestroy() {
+        proxyRelay.stop()
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            runCatching {
+                ProxyController.getInstance().clearProxyOverride(Executor { it.run() }) {}
+            }
+        }
+        super.onDestroy()
+    }
+
+    private fun bindViews() {
+        webView = findViewById(R.id.webView)
+        fullscreenContainer = findViewById(R.id.fullscreenContainer)
+        cursorOverlay = findViewById(R.id.cursorOverlay)
+        progressBar = findViewById(R.id.progressBar)
+        modeBadge = findViewById(R.id.modeBadge)
+
+        toolbarPanel = findViewById(R.id.toolbarPanel)
+        urlInput = findViewById(R.id.urlInput)
+        btnBack = findViewById(R.id.btnBack)
+        btnForward = findViewById(R.id.btnForward)
+        btnReload = findViewById(R.id.btnReload)
+        btnHome = findViewById(R.id.btnHome)
+        btnGo = findViewById(R.id.btnGo)
+        btnCloseToolbar = findViewById(R.id.btnCloseToolbar)
+        btnModeToggle = findViewById(R.id.btnModeToggle)
+        btnPicker = findViewById(R.id.btnPicker)
+        btnFilterManager = findViewById(R.id.btnFilterManager)
+        btnVpnManager = findViewById(R.id.btnVpnManager)
+        btnDesktopToggle = findViewById(R.id.btnDesktopToggle)
+        btnBookmarkAdd = findViewById(R.id.btnBookmarkAdd)
+
+        pickerHud = findViewById(R.id.pickerHud)
+        pickerInfoText = findViewById(R.id.pickerInfoText)
+        btnPickerCancel = findViewById(R.id.btnPickerCancel)
+
+        pickerConfirmBar = findViewById(R.id.pickerConfirmBar)
+        pickerSelectedText = findViewById(R.id.pickerSelectedText)
+        btnBlockSpecific = findViewById(R.id.btnBlockSpecific)
+        btnBlockBroad = findViewById(R.id.btnBlockBroad)
+        btnExpandParent = findViewById(R.id.btnExpandParent)
+        btnBlockIframeDomain = findViewById(R.id.btnBlockIframeDomain)
+        btnPickerConfirmCancel = findViewById(R.id.btnPickerConfirmCancel)
+
+        homePanel = findViewById(R.id.homePanel)
+        homeSearchInput = findViewById(R.id.homeSearchInput)
+        btnHomeSearchGo = findViewById(R.id.btnHomeSearchGo)
+        bookmarksContainer = findViewById(R.id.bookmarksContainer)
+        btnHomeVpn = findViewById(R.id.btnHomeVpn)
+        btnHomeResumeWeb = findViewById(R.id.btnHomeResumeWeb)
+
+        filterPanel = findViewById(R.id.filterPanel)
+        btnCloseFilterPanel = findViewById(R.id.btnCloseFilterPanel)
+        btnToggleAdBlock = findViewById(R.id.btnToggleAdBlock)
+        btnToggleWhitelist = findViewById(R.id.btnToggleWhitelist)
+        customDomainInput = findViewById(R.id.customDomainInput)
+        btnAddCustomDomain = findViewById(R.id.btnAddCustomDomain)
+        filterRulesContainer = findViewById(R.id.filterRulesContainer)
+
+        vpnPanel = findViewById(R.id.vpnPanel)
+        btnVpnDisconnect = findViewById(R.id.btnVpnDisconnect)
+        btnCloseVpnPanel = findViewById(R.id.btnCloseVpnPanel)
+        vpnStatusText = findViewById(R.id.vpnStatusText)
+        btnVpnProtocolToggle = findViewById(R.id.btnVpnProtocolToggle)
+        vpnLabelInput = findViewById(R.id.vpnLabelInput)
+        vpnHostInput = findViewById(R.id.vpnHostInput)
+        vpnPortInput = findViewById(R.id.vpnPortInput)
+        vpnUserInput = findViewById(R.id.vpnUserInput)
+        vpnPassInput = findViewById(R.id.vpnPassInput)
+        btnVpnAddServer = findViewById(R.id.btnVpnAddServer)
+        btnVpnBulkToggle = findViewById(R.id.btnVpnBulkToggle)
+        vpnBulkContainer = findViewById(R.id.vpnBulkContainer)
+        vpnBulkInput = findViewById(R.id.vpnBulkInput)
+        btnVpnBulkImport = findViewById(R.id.btnVpnBulkImport)
+        vpnServersContainer = findViewById(R.id.vpnServersContainer)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView() {
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            useWideViewPort = true
+            loadWithOverviewMode = true
+            builtInZoomControls = true
+            displayZoomControls = false
+            mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+            if (filterStore.isDesktopMode()) {
+                userAgentString = desktopUserAgent
+            }
+        }
+
+        webView.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                val reqUrl = request?.url?.toString() ?: return null
+                // Do not intercept top-level main document navigation unless desired
+                if (request.isForMainFrame) {
+                    return super.shouldInterceptRequest(view, request)
+                }
+                val pageUrl = runOnMainSyncUrl()
+                if (adBlockEngine.shouldBlock(reqUrl, pageUrl)) {
+                    adBlockEngine.recordBlocked()
+                    runOnUiThread { updateModeBadge() }
+                    return adBlockEngine.emptyResponse()
+                }
+                return super.shouldInterceptRequest(view, request)
+            }
+
+            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                adBlockEngine.resetPageCount()
+                if (!url.isNullOrBlank()) {
+                    urlInput.setText(url)
+                }
+                progressBar.visibility = View.VISIBLE
+                updateModeBadge()
+            }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                progressBar.visibility = View.GONE
+                if (!url.isNullOrBlank()) {
+                    urlInput.setText(url)
+                }
+                injectCosmeticFilters(url)
+                updateModeBadge()
+            }
+        }
+
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                progressBar.progress = newProgress
+                if (newProgress >= 100) {
+                    progressBar.visibility = View.GONE
+                    injectCosmeticFilters(view?.url)
+                }
+            }
+
+            override fun onShowCustomView(view: View?, callback: CustomViewCallback?) {
+                if (customFullscreenView != null) {
+                    callback?.onCustomViewHidden()
+                    return
+                }
+                customFullscreenView = view
+                customFullscreenCallback = callback
+                fullscreenContainer.addView(view)
+                fullscreenContainer.visibility = View.VISIBLE
+                cursorOverlay.visibility = View.GONE
+            }
+
+            override fun onHideCustomView() {
+                hideCustomFullscreenView()
+            }
+        }
+    }
+
+    @Volatile
+    private var cachedCurrentUrl: String? = null
+
+    private fun runOnMainSyncUrl(): String? = cachedCurrentUrl
+
+    private fun injectCosmeticFilters(url: String?) {
+        cachedCurrentUrl = url
+        val js = filterStore.buildCosmeticInjectionJs(url)
+        if (js.isNotBlank()) {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
+    private fun setupListeners() {
+        btnBack.setOnClickListener {
+            if (webView.canGoBack()) webView.goBack()
+            closeToolbar()
+        }
+        btnForward.setOnClickListener {
+            if (webView.canGoForward()) webView.goForward()
+            closeToolbar()
+        }
+        btnReload.setOnClickListener {
+            webView.reload()
+            closeToolbar()
+        }
+        btnHome.setOnClickListener {
+            openHomePanel()
+        }
+        btnGo.setOnClickListener {
+            navigateToInput(urlInput.text.toString())
+        }
+        urlInput.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                navigateToInput(urlInput.text.toString())
+                true
+            } else {
+                false
+            }
+        }
+        btnCloseToolbar.setOnClickListener { closeToolbar() }
+
+        btnModeToggle.setOnClickListener {
+            toggleScrollMode()
+            closeToolbar()
+        }
+        btnPicker.setOnClickListener {
+            closeToolbar()
+            startElementPicker()
+        }
+        btnFilterManager.setOnClickListener {
+            closeToolbar()
+            openFilterPanel()
+        }
+        btnVpnManager.setOnClickListener {
+            closeToolbar()
+            openVpnPanel()
+        }
+        btnDesktopToggle.setOnClickListener {
+            val next = !filterStore.isDesktopMode()
+            filterStore.setDesktopMode(next)
+            webView.settings.userAgentString = if (next) desktopUserAgent else null
+            updateUiStates()
+            webView.reload()
+            closeToolbar()
+        }
+        btnBookmarkAdd.setOnClickListener {
+            val currentUrl = webView.url
+            if (!currentUrl.isNullOrBlank()) {
+                val title = webView.title ?: currentUrl
+                bookmarkStore.addBookmark(title, currentUrl)
+                renderBookmarks()
+                Toast.makeText(this, "즐겨찾기에 추가되었습니다.", Toast.LENGTH_SHORT).show()
+            }
+            closeToolbar()
+        }
+
+        // Home Panel
+        btnHomeSearchGo.setOnClickListener {
+            navigateToInput(homeSearchInput.text.toString())
+        }
+        homeSearchInput.setOnEditorActionListener { _, actionId, event ->
+            if (actionId == EditorInfo.IME_ACTION_GO ||
+                (event?.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN)
+            ) {
+                navigateToInput(homeSearchInput.text.toString())
+                true
+            } else {
+                false
+            }
+        }
+        btnHomeVpn.setOnClickListener {
+            openVpnPanel()
+        }
+        btnHomeResumeWeb.setOnClickListener {
+            homePanel.visibility = View.GONE
+            updateUiStates()
+        }
+
+        // Element Picker
+        btnPickerCancel.setOnClickListener { stopElementPicker() }
+        btnPickerConfirmCancel.setOnClickListener {
+            pickerConfirmBar.visibility = View.GONE
+            pickedInfo = null
+        }
+        btnBlockSpecific.setOnClickListener {
+            val info = pickedInfo ?: return@setOnClickListener
+            applySelectorBlock(info.specificSelector)
+        }
+        btnBlockBroad.setOnClickListener {
+            val info = pickedInfo ?: return@setOnClickListener
+            applySelectorBlock(info.broadSelector)
+        }
+        btnExpandParent.setOnClickListener {
+            webView.evaluateJavascript("window.__fireTvPickerExpandParent()") { raw ->
+                parsePickedInfo(raw)?.let { info ->
+                    pickedInfo = info
+                    showPickerConfirm(info)
+                }
+            }
+        }
+        btnBlockIframeDomain.setOnClickListener {
+            val info = pickedInfo ?: return@setOnClickListener
+            val iframeHost = AdBlockEngine.extractHost(info.iframeSrc)
+            if (iframeHost != null) {
+                filterStore.addCustomBlockedDomain(iframeHost)
+                if (info.broadSelector.isNotBlank()) {
+                    val host = AdBlockEngine.extractHost(webView.url)
+                    if (host != null) filterStore.addSelectorRule(host, info.broadSelector)
+                }
+                Toast.makeText(this, "도메인 차단 추가: $iframeHost", Toast.LENGTH_SHORT).show()
+                stopElementPicker()
+                injectCosmeticFilters(webView.url)
+                webView.reload()
+            }
+        }
+
+        // Filter Panel
+        btnCloseFilterPanel.setOnClickListener {
+            filterPanel.visibility = View.GONE
+            updateUiStates()
+        }
+        btnToggleAdBlock.setOnClickListener {
+            val next = !filterStore.isAdBlockEnabled()
+            filterStore.setAdBlockEnabled(next)
+            renderFilterPanel()
+            injectCosmeticFilters(webView.url)
+            webView.reload()
+        }
+        btnToggleWhitelist.setOnClickListener {
+            val host = AdBlockEngine.extractHost(webView.url)
+            if (host != null) {
+                val allowed = filterStore.toggleWhitelistSite(host)
+                Toast.makeText(
+                    this,
+                    if (allowed) "$host 광고 허용됨" else "$host 광고 차단 다시 활성화",
+                    Toast.LENGTH_SHORT
+                ).show()
+                renderFilterPanel()
+                injectCosmeticFilters(webView.url)
+                webView.reload()
+            }
+        }
+        btnAddCustomDomain.setOnClickListener {
+            val dom = customDomainInput.text.toString().trim()
+            if (dom.isNotEmpty()) {
+                filterStore.addCustomBlockedDomain(dom)
+                customDomainInput.setText("")
+                renderFilterPanel()
+                webView.reload()
+            }
+        }
+
+        // Windscribe VPN / Proxy Panel
+        btnCloseVpnPanel.setOnClickListener {
+            vpnPanel.visibility = View.GONE
+            hideKeyboard()
+            updateUiStates()
+        }
+        btnVpnDisconnect.setOnClickListener {
+            disconnectVpn(reloadWeb = hasLoadedAnyPage)
+        }
+        btnVpnProtocolToggle.setOnClickListener {
+            selectedProxyProtocol = if (selectedProxyProtocol == ProxyProtocol.SOCKS5) {
+                if (vpnPortInput.text.toString() == "1080") vpnPortInput.setText("443")
+                ProxyProtocol.HTTP
+            } else {
+                if (vpnPortInput.text.toString() == "443") vpnPortInput.setText("1080")
+                ProxyProtocol.SOCKS5
+            }
+            btnVpnProtocolToggle.text = selectedProxyProtocol.name
+        }
+        btnVpnAddServer.setOnClickListener {
+            val label = vpnLabelInput.text.toString().trim()
+            val host = vpnHostInput.text.toString().trim()
+            val port = vpnPortInput.text.toString().trim().toIntOrNull()
+                ?: if (selectedProxyProtocol == ProxyProtocol.SOCKS5) 1080 else 443
+            val user = vpnUserInput.text.toString().trim()
+            val pass = vpnPassInput.text.toString()
+
+            if (host.isEmpty()) {
+                Toast.makeText(this, "서버 호스트를 입력해 주세요.", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            if (user.isNotEmpty()) {
+                proxyStore.saveDefaultCredentials(user, pass)
+            }
+            val added = proxyStore.addServer(label, host, port, selectedProxyProtocol, user, pass)
+            vpnLabelInput.setText("")
+            vpnHostInput.setText("")
+            hideKeyboard()
+            renderVpnPanel()
+            Toast.makeText(this, "${added.countryLabel} 서버가 추가되었습니다.", Toast.LENGTH_SHORT).show()
+        }
+        btnVpnBulkToggle.setOnClickListener {
+            vpnBulkContainer.visibility =
+                if (vpnBulkContainer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+        }
+        btnVpnBulkImport.setOnClickListener {
+            val raw = vpnBulkInput.text.toString()
+            val user = vpnUserInput.text.toString().trim().ifEmpty { proxyStore.getDefaultUsername() }
+            val pass = vpnPassInput.text.toString().ifEmpty { proxyStore.getDefaultPassword() }
+            if (user.isNotEmpty()) {
+                proxyStore.saveDefaultCredentials(user, pass)
+            }
+            val count = proxyStore.importBulkServers(raw, selectedProxyProtocol, user, pass)
+            if (count > 0) {
+                vpnBulkInput.setText("")
+                vpnBulkContainer.visibility = View.GONE
+                hideKeyboard()
+                renderVpnPanel()
+                Toast.makeText(this, "${count}개 국가 서버가 등록되었습니다.", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(this, "형식을 확인해 주세요 (예: 일본 | jp.whiskergalaxy.com | 1080)", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun navigateToInput(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+        hideKeyboard()
+
+        val targetUrl = when {
+            trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
+            trimmed.contains(".") && !trimmed.contains(" ") -> "https://$trimmed"
+            else -> "https://www.google.com/search?q=${URLEncoder.encode(trimmed, "UTF-8")}"
+        }
+
+        hasLoadedAnyPage = true
+        cachedCurrentUrl = targetUrl
+        homePanel.visibility = View.GONE
+        toolbarPanel.visibility = View.GONE
+        filterPanel.visibility = View.GONE
+        webView.loadUrl(targetUrl)
+        updateUiStates()
+    }
+
+    private fun hideKeyboard() {
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        currentFocus?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
+    }
+
+    private fun openToolbar() {
+        toolbarPanel.visibility = View.VISIBLE
+        cursorOverlay.cursorEnabled = false
+        urlInput.setText(webView.url ?: "")
+        btnBack.requestFocus()
+    }
+
+    private fun closeToolbar() {
+        toolbarPanel.visibility = View.GONE
+        hideKeyboard()
+        updateUiStates()
+    }
+
+    private fun openHomePanel() {
+        toolbarPanel.visibility = View.GONE
+        filterPanel.visibility = View.GONE
+        vpnPanel.visibility = View.GONE
+        stopElementPicker()
+        renderBookmarks()
+        btnHomeResumeWeb.visibility = if (hasLoadedAnyPage) View.VISIBLE else View.GONE
+        homePanel.visibility = View.VISIBLE
+        cursorOverlay.cursorEnabled = false
+        homeSearchInput.requestFocus()
+    }
+
+    private fun openFilterPanel() {
+        renderFilterPanel()
+        filterPanel.visibility = View.VISIBLE
+        cursorOverlay.cursorEnabled = false
+        btnToggleAdBlock.requestFocus()
+    }
+
+    private fun openVpnPanel() {
+        if (vpnUserInput.text.isNullOrBlank()) {
+            vpnUserInput.setText(proxyStore.getDefaultUsername())
+        }
+        if (vpnPassInput.text.isNullOrBlank()) {
+            vpnPassInput.setText(proxyStore.getDefaultPassword())
+        }
+        renderVpnPanel()
+        vpnPanel.visibility = View.VISIBLE
+        cursorOverlay.cursorEnabled = false
+        btnCloseVpnPanel.requestFocus()
+    }
+
+    private fun renderVpnPanel() {
+        val supported = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
+        val active = activeVpnProfile
+        vpnStatusText.text = when {
+            !supported -> "경고: 이 기기의 WebView 버전이 앱 내 프록시 전환(PROXY_OVERRIDE)을 지원하지 않습니다."
+            active != null -> "연결됨: ${active.countryLabel} (${active.protocol.name} ${active.host}:${active.port})"
+            else -> "현재 상태: 직통 연결 · Windscribe(Config Generator → SOCKS5) 서버를 추가 후 선택하세요."
+        }
+        btnVpnDisconnect.visibility = if (active != null) View.VISIBLE else View.GONE
+
+        vpnServersContainer.removeAllViews()
+        val servers = proxyStore.getServers()
+        if (servers.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "등록된 Windscribe 서버가 없습니다.\n위 입력란에 국가명·호스트·포트(1080)·전용 ID/PW를 입력해 추가하거나 [여러 국가 일괄등록]을 이용해 보세요."
+                setTextColor(getColor(R.color.tv_text_muted))
+                textSize = 13f
+            }
+            vpnServersContainer.addView(empty)
+            return
+        }
+
+        servers.forEach { server ->
+            val isActive = active?.id == server.id
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(8) }
+            }
+            val infoTv = TextView(this).apply {
+                val badge = if (isActive) "[연결중] " else ""
+                text = "$badge${server.countryLabel}  (${server.protocol.name} · ${server.host}:${server.port})"
+                setTextColor(getColor(if (isActive) R.color.tv_success else R.color.tv_text))
+                textSize = 13.5f
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val connectBtn = createTvButton(if (isActive) "사용중" else "선택 연결").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    activateVpnProfile(server, reloadWeb = hasLoadedAnyPage)
+                }
+            }
+            val testBtn = createTvButton("연결 테스트").apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(6) }
+                setOnClickListener {
+                    Toast.makeText(this@MainActivity, "${server.countryLabel} 연결 확인 중...", Toast.LENGTH_SHORT).show()
+                    Thread {
+                        val res = LocalProxyRelay.testServerConnectivity(server)
+                        runOnUiThread {
+                            val msg = res.getOrElse { err -> "연결 실패: ${err.message}" }
+                            Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                        }
+                    }.start()
+                }
+            }
+            val delBtn = createTvButton("삭제").apply {
+                setOnClickListener {
+                    if (isActive) disconnectVpn(reloadWeb = false)
+                    proxyStore.removeServer(server.id)
+                    renderVpnPanel()
+                }
+            }
+            row.addView(infoTv)
+            row.addView(connectBtn)
+            row.addView(testBtn)
+            row.addView(delBtn)
+            vpnServersContainer.addView(row)
+        }
+    }
+
+    private fun activateVpnProfile(profile: ProxyServerProfile, reloadWeb: Boolean) {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            Toast.makeText(this, "이 기기의 WebView가 앱 내 프록시 전환을 지원하지 않습니다.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val localPort = proxyRelay.start(profile)
+        val proxyConfig = ProxyConfig.Builder()
+            .addProxyRule("http://127.0.0.1:$localPort")
+            .build()
+        ProxyController.getInstance().setProxyOverride(
+            proxyConfig,
+            Executor { runnable -> runOnUiThread(runnable) }
+        ) {
+            activeVpnProfile = profile
+            proxyStore.setActiveServerId(profile.id)
+            updateUiStates()
+            if (vpnPanel.visibility == View.VISIBLE) {
+                renderVpnPanel()
+            }
+            Toast.makeText(
+                this,
+                "VPN 연결됨: ${profile.countryLabel}",
+                Toast.LENGTH_SHORT
+            ).show()
+            if (reloadWeb) {
+                webView.reload()
+            }
+        }
+    }
+
+    private fun disconnectVpn(reloadWeb: Boolean) {
+        proxyRelay.stop()
+        activeVpnProfile = null
+        proxyStore.setActiveServerId(null)
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
+            ProxyController.getInstance().clearProxyOverride(
+                Executor { runnable -> runOnUiThread(runnable) }
+            ) {
+                updateUiStates()
+                if (vpnPanel.visibility == View.VISIBLE) {
+                    renderVpnPanel()
+                }
+                Toast.makeText(this, "VPN 연결이 해제되었습니다 (직통).", Toast.LENGTH_SHORT).show()
+                if (reloadWeb) {
+                    webView.reload()
+                }
+            }
+        } else {
+            updateUiStates()
+        }
+    }
+
+    private fun renderBookmarks() {
+        bookmarksContainer.removeAllViews()
+        val bookmarks = bookmarkStore.getBookmarks()
+        val rowSize = 3
+        bookmarks.chunked(rowSize).forEach { rowItems ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) }
+            }
+            rowItems.forEach { item ->
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        1f
+                    ).apply { marginEnd = dp(10) }
+                }
+                val openBtn = createTvButton(
+                    "${item.title}\n${AdBlockEngine.extractHost(item.url) ?: item.url}"
+                ).apply {
+                    maxLines = 2
+                    layoutParams = LinearLayout.LayoutParams(
+                        0,
+                        dp(68),
+                        1f
+                    )
+                    setOnClickListener { navigateToInput(item.url) }
+                }
+                val delBtn = createTvButton("✕").apply {
+                    layoutParams = LinearLayout.LayoutParams(dp(44), dp(68)).apply {
+                        marginStart = dp(4)
+                    }
+                    setOnClickListener {
+                        bookmarkStore.removeBookmark(item.url)
+                        renderBookmarks()
+                    }
+                }
+                card.addView(openBtn)
+                card.addView(delBtn)
+                row.addView(card)
+            }
+            bookmarksContainer.addView(row)
+        }
+    }
+
+    private fun renderFilterPanel() {
+        val enabled = filterStore.isAdBlockEnabled()
+        btnToggleAdBlock.text = if (enabled) "광고 차단: 켜짐" else "광고 차단: 꺼짐"
+
+        val currentHost = AdBlockEngine.extractHost(webView.url)
+        if (currentHost != null) {
+            val isWhitelisted = filterStore.isSiteWhitelisted(currentHost)
+            btnToggleWhitelist.visibility = View.VISIBLE
+            btnToggleWhitelist.text =
+                if (isWhitelisted) "$currentHost: 광고 허용 중 (클릭 시 차단)"
+                else "$currentHost: 광고 허용하기"
+        } else {
+            btnToggleWhitelist.visibility = View.GONE
+        }
+
+        filterRulesContainer.removeAllViews()
+
+        val customDomains = filterStore.getCustomBlockedDomains().sorted()
+        if (customDomains.isNotEmpty()) {
+            addSectionLabel("사용자 차단 도메인 (${customDomains.size})")
+            customDomains.forEach { domain ->
+                addRuleRow("도메인: $domain") {
+                    filterStore.removeCustomBlockedDomain(domain)
+                    renderFilterPanel()
+                }
+            }
+        }
+
+        val selectorRules = filterStore.getAllSelectorRules()
+        if (selectorRules.isNotEmpty()) {
+            addSectionLabel("선택 차단한 광고 요소 (${selectorRules.size})")
+            selectorRules.forEach { entry ->
+                addRuleRow("[${entry.host}]  ${entry.selector}") {
+                    filterStore.removeSelectorRule(entry.host, entry.selector)
+                    renderFilterPanel()
+                    injectCosmeticFilters(webView.url)
+                }
+            }
+        }
+
+        if (customDomains.isEmpty() && selectorRules.isEmpty()) {
+            val empty = TextView(this).apply {
+                text = "아직 직접 추가한 차단 규칙이 없습니다.\n웹페이지에서 [메뉴 → 광고 직접 선택 차단]을 눌러 원하는 광고를 클릭해 차단해 보세요."
+                setTextColor(getColor(R.color.tv_text_muted))
+                textSize = 13f
+            }
+            filterRulesContainer.addView(empty)
+        }
+    }
+
+    private fun addSectionLabel(label: String) {
+        val tv = TextView(this).apply {
+            text = label
+            setTextColor(getColor(R.color.tv_text))
+            textSize = 14f
+            setPadding(0, dp(10), 0, dp(6))
+        }
+        filterRulesContainer.addView(tv)
+    }
+
+    private fun addRuleRow(label: String, onDelete: () -> Unit) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(6) }
+        }
+        val tv = TextView(this).apply {
+            text = label
+            setTextColor(getColor(R.color.tv_text_muted))
+            textSize = 12.5f
+            layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+            )
+        }
+        val delBtn = createTvButton("삭제").apply {
+            setOnClickListener { onDelete() }
+        }
+        row.addView(tv)
+        row.addView(delBtn)
+        filterRulesContainer.addView(row)
+    }
+
+    private fun startElementPicker() {
+        if (!hasLoadedAnyPage) {
+            Toast.makeText(this, "먼저 웹페이지를 열어 주세요.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        pickerActive = true
+        pickedInfo = null
+        scrollMode = false
+        cursorOverlay.pickerMode = true
+        cursorOverlay.cursorEnabled = true
+        pickerHud.visibility = View.VISIBLE
+        pickerConfirmBar.visibility = View.GONE
+
+        val script = assets.open("element_picker.js").bufferedReader().use { it.readText() }
+        webView.evaluateJavascript(script) {
+            hoverPickerAtCursor()
+        }
+        updateUiStates()
+    }
+
+    private fun stopElementPicker() {
+        pickerActive = false
+        pickedInfo = null
+        cursorOverlay.pickerMode = false
+        pickerHud.visibility = View.GONE
+        pickerConfirmBar.visibility = View.GONE
+        webView.evaluateJavascript("if(window.__fireTvPickerCleanup) window.__fireTvPickerCleanup();", null)
+        updateUiStates()
+    }
+
+    private fun hoverPickerAtCursor() {
+        val rx = cursorOverlay.ratioX()
+        val ry = cursorOverlay.ratioY()
+        webView.evaluateJavascript("window.__fireTvPickerHoverRatio($rx, $ry)") { raw ->
+            val info = parsePickedInfo(raw)
+            if (info != null) {
+                pickerInfoText.text =
+                    "광고 선택 모드 · ${info.broadSelector} (${info.matchCount}개) · OK 눌러 선택"
+            }
+        }
+    }
+
+    private fun parsePickedInfo(raw: String?): PickedElementInfo? {
+        if (raw.isNullOrBlank() || raw == "null") return null
+        return try {
+            // evaluateJavascript returns a JSON-encoded string of our JSON.stringify result
+            val unquoted = if (raw.startsWith("\"")) JSONObject("{\"v\":$raw}").getString("v") else raw
+            if (unquoted == "null") return null
+            val obj = JSONObject(unquoted)
+            PickedElementInfo(
+                tag = obj.optString("tag"),
+                specificSelector = obj.optString("specificSelector"),
+                broadSelector = obj.optString("broadSelector"),
+                matchCount = obj.optInt("matchCount", 1),
+                iframeSrc = obj.optString("iframeSrc")
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun showPickerConfirm(info: PickedElementInfo) {
+        pickerSelectedText.text =
+            "선택된 요소: ${info.broadSelector} (유사 요소 ${info.matchCount}개)"
+        val iframeHost = AdBlockEngine.extractHost(info.iframeSrc)
+        val pageHost = AdBlockEngine.extractHost(webView.url)
+        if (iframeHost != null && iframeHost != pageHost) {
+            btnBlockIframeDomain.visibility = View.VISIBLE
+            btnBlockIframeDomain.text = "도메인 차단 ($iframeHost)"
+        } else {
+            btnBlockIframeDomain.visibility = View.GONE
+        }
+        pickerConfirmBar.visibility = View.VISIBLE
+        btnBlockBroad.requestFocus()
+    }
+
+    private fun applySelectorBlock(selector: String) {
+        val host = AdBlockEngine.extractHost(webView.url) ?: "*"
+        filterStore.addSelectorRule(host, selector)
+        Toast.makeText(this, "차단 규칙 저장됨: $selector", Toast.LENGTH_SHORT).show()
+        stopElementPicker()
+        injectCosmeticFilters(webView.url)
+    }
+
+    private fun toggleScrollMode() {
+        scrollMode = !scrollMode
+        updateUiStates()
+    }
+
+    private fun updateUiStates() {
+        val overlayOpen = homePanel.visibility == View.VISIBLE ||
+            toolbarPanel.visibility == View.VISIBLE ||
+            filterPanel.visibility == View.VISIBLE ||
+            vpnPanel.visibility == View.VISIBLE ||
+            pickerConfirmBar.visibility == View.VISIBLE
+
+        cursorOverlay.cursorEnabled = !overlayOpen && !scrollMode && customFullscreenView == null
+        btnModeToggle.text = if (scrollMode) "모드: 스크롤" else "모드: 커서"
+        btnDesktopToggle.text =
+            if (filterStore.isDesktopMode()) "화면: PC 모드" else "화면: 모바일 모드"
+        val vpnLabel = activeVpnProfile?.let { "VPN: ${it.countryLabel}" } ?: "VPN: 꺼짐"
+        btnVpnManager.text = vpnLabel
+        btnHomeVpn.text = vpnLabel
+        updateModeBadge()
+    }
+
+    private fun updateModeBadge() {
+        val modeLabel = when {
+            pickerActive -> "광고 선택 중"
+            scrollMode -> "스크롤 모드"
+            else -> "커서 모드"
+        }
+        val blocked = adBlockEngine.getPageBlockedCount()
+        val vpnPart = activeVpnProfile?.let { " · VPN:${it.countryLabel}" } ?: ""
+        modeBadge.text = "$modeLabel · 차단 ${blocked}건$vpnPart · [메뉴] 도구열기"
+    }
+
+    private fun isOverlayMenuVisible(): Boolean {
+        return homePanel.visibility == View.VISIBLE ||
+            toolbarPanel.visibility == View.VISIBLE ||
+            filterPanel.visibility == View.VISIBLE ||
+            vpnPanel.visibility == View.VISIBLE ||
+            pickerConfirmBar.visibility == View.VISIBLE
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val keyCode = event.keyCode
+        val action = event.action
+
+        // Fullscreen video back handling
+        if (customFullscreenView != null && keyCode == KeyEvent.KEYCODE_BACK && action == KeyEvent.ACTION_UP) {
+            hideCustomFullscreenView()
+            return true
+        }
+
+        // Menu button toggles top toolbar when browsing
+        if (keyCode == KeyEvent.KEYCODE_MENU && action == KeyEvent.ACTION_DOWN) {
+            if (pickerActive) {
+                stopElementPicker()
+                return true
+            }
+            if (filterPanel.visibility == View.VISIBLE) {
+                filterPanel.visibility = View.GONE
+                updateUiStates()
+                return true
+            }
+            if (vpnPanel.visibility == View.VISIBLE) {
+                vpnPanel.visibility = View.GONE
+                hideKeyboard()
+                updateUiStates()
+                return true
+            }
+            if (homePanel.visibility == View.VISIBLE) {
+                return true
+            }
+            if (toolbarPanel.visibility == View.VISIBLE) {
+                closeToolbar()
+            } else {
+                openToolbar()
+            }
+            return true
+        }
+
+        // Play/Pause toggles Cursor Mode <-> Scroll Mode when browsing
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && action == KeyEvent.ACTION_DOWN && !isOverlayMenuVisible()) {
+            toggleScrollMode()
+            return true
+        }
+
+        // Rewind / Fast-Forward for Back / Forward history
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND && action == KeyEvent.ACTION_DOWN && !isOverlayMenuVisible()) {
+            if (webView.canGoBack()) webView.goBack()
+            return true
+        }
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && action == KeyEvent.ACTION_DOWN && !isOverlayMenuVisible()) {
+            if (webView.canGoForward()) webView.goForward()
+            return true
+        }
+
+        // Back button priority chain
+        if (keyCode == KeyEvent.KEYCODE_BACK) {
+            if (action == KeyEvent.ACTION_UP) {
+                when {
+                    pickerConfirmBar.visibility == View.VISIBLE -> {
+                        pickerConfirmBar.visibility = View.GONE
+                        pickedInfo = null
+                        return true
+                    }
+                    pickerActive -> {
+                        stopElementPicker()
+                        return true
+                    }
+                    filterPanel.visibility == View.VISIBLE -> {
+                        filterPanel.visibility = View.GONE
+                        updateUiStates()
+                        return true
+                    }
+                    vpnPanel.visibility == View.VISIBLE -> {
+                        vpnPanel.visibility = View.GONE
+                        hideKeyboard()
+                        updateUiStates()
+                        return true
+                    }
+                    toolbarPanel.visibility == View.VISIBLE -> {
+                        closeToolbar()
+                        return true
+                    }
+                    homePanel.visibility == View.VISIBLE -> {
+                        if (hasLoadedAnyPage) {
+                            homePanel.visibility = View.GONE
+                            updateUiStates()
+                        } else {
+                            finish()
+                        }
+                        return true
+                    }
+                    webView.canGoBack() -> {
+                        webView.goBack()
+                        return true
+                    }
+                    else -> {
+                        openHomePanel()
+                        return true
+                    }
+                }
+            }
+            return true
+        }
+
+        // When any UI panel is visible, let Android standard D-Pad focus navigation handle it
+        if (isOverlayMenuVisible()) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        // Browsing mode: handle D-Pad for Virtual Cursor or Scroll Mode
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (action == KeyEvent.ACTION_DOWN) {
+                    if (scrollMode && !pickerActive) {
+                        val scrollAmount = dp(120)
+                        when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> webView.scrollBy(0, -scrollAmount)
+                            KeyEvent.KEYCODE_DPAD_DOWN -> webView.scrollBy(0, scrollAmount)
+                            KeyEvent.KEYCODE_DPAD_LEFT -> webView.scrollBy(-scrollAmount, 0)
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> webView.scrollBy(scrollAmount, 0)
+                        }
+                    } else {
+                        val now = System.currentTimeMillis()
+                        if (lastDpadKey == keyCode && now - lastDpadTimeMs < 220) {
+                            dpadRepeatBoost = (dpadRepeatBoost + 0.35f).coerceAtMost(3.4f)
+                        } else {
+                            dpadRepeatBoost = 1f
+                        }
+                        lastDpadKey = keyCode
+                        lastDpadTimeMs = now
+
+                        val step = 13f * dpadRepeatBoost
+                        when (keyCode) {
+                            KeyEvent.KEYCODE_DPAD_UP -> {
+                                cursorOverlay.moveBy(0f, -step)
+                                if (cursorOverlay.isNearTopEdge()) webView.scrollBy(0, -dp(55))
+                            }
+                            KeyEvent.KEYCODE_DPAD_DOWN -> {
+                                cursorOverlay.moveBy(0f, step)
+                                if (cursorOverlay.isNearBottomEdge()) webView.scrollBy(0, dp(55))
+                            }
+                            KeyEvent.KEYCODE_DPAD_LEFT -> cursorOverlay.moveBy(-step, 0f)
+                            KeyEvent.KEYCODE_DPAD_RIGHT -> cursorOverlay.moveBy(step, 0f)
+                        }
+
+                        if (pickerActive) {
+                            hoverPickerAtCursor()
+                        }
+                    }
+                }
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER -> {
+                if (action == KeyEvent.ACTION_UP) {
+                    if (pickerActive) {
+                        val rx = cursorOverlay.ratioX()
+                        val ry = cursorOverlay.ratioY()
+                        webView.evaluateJavascript("window.__fireTvPickerHoverRatio($rx, $ry)") { raw ->
+                            val info = parsePickedInfo(raw)
+                            if (info != null) {
+                                pickedInfo = info
+                                showPickerConfirm(info)
+                            } else {
+                                Toast.makeText(
+                                    this,
+                                    "선택할 수 있는 영역을 찾지 못했습니다.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        }
+                    } else {
+                        cursorOverlay.dispatchTapTo(webView)
+                    }
+                }
+                return true
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun hideCustomFullscreenView() {
+        customFullscreenView?.let { fullscreenContainer.removeView(it) }
+        customFullscreenView = null
+        customFullscreenCallback?.onCustomViewHidden()
+        customFullscreenCallback = null
+        fullscreenContainer.visibility = View.GONE
+        cursorOverlay.visibility = View.VISIBLE
+    }
+
+    private fun createTvButton(label: String): Button {
+        return Button(this).apply {
+            text = label
+            setBackgroundResource(R.drawable.btn_tv_bg)
+            setTextColor(getColor(R.color.tv_text))
+            textSize = 13f
+            isAllCaps = false
+            isFocusable = true
+            isClickable = true
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
+    }
+
+    private fun dp(value: Int): Int {
+        return (value * resources.displayMetrics.density).toInt()
+    }
+}

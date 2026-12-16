@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.FireTVBrowser" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowFullscreen">true</item>
+        <item name="android:windowBackground">@color/tv_bg</item>
+        <item name="colorPrimary">@color/tv_accent</item>
+        <item name="colorAccent">@color/tv_accent</item>
+    </style>
+
+    <style name="TvButton">
+        <item name="android:background">@drawable/btn_tv_bg</item>
+        <item name="android:textColor">@color/tv_text</item>
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:paddingLeft">12dp</item>
+        <item name="android:paddingRight">12dp</item>
+        <item name="android:paddingTop">8dp</item>
+        <item name="android:paddingBottom">8dp</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:focusable">true</item>
+        <item name="android:clickable">true</item>
+        <item name="android:allCaps">false</item>
+    </style>
+</resources>

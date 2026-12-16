@@ -1,0 +1,710 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/tv_bg">
+
+    <WebView
+        android:id="@+id/webView"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false" />
+
+    <FrameLayout
+        android:id="@+id/fullscreenContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
+
+    <com.firetv.browser.ui.CursorOverlayView
+        android:id="@+id/cursorOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:focusable="false" />
+
+    <ProgressBar
+        android:id="@+id/progressBar"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="3dp"
+        android:layout_gravity="top"
+        android:max="100"
+        android:progressTint="@color/tv_accent"
+        android:visibility="gone" />
+
+    <!-- Bottom-right unobtrusive mode & adblock indicator -->
+    <TextView
+        android:id="@+id/modeBadge"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="14dp"
+        android:background="#CC0F172A"
+        android:paddingLeft="12dp"
+        android:paddingTop="6dp"
+        android:paddingRight="12dp"
+        android:paddingBottom="6dp"
+        android:text="커서 모드 · 차단 0건 · [메뉴] 도구열기"
+        android:textColor="@color/tv_text"
+        android:textSize="12sp"
+        android:textStyle="bold" />
+
+    <!-- Top Control Toolbar -->
+    <LinearLayout
+        android:id="@+id/toolbarPanel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="#F20F172A"
+        android:orientation="vertical"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBack"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="◀ 뒤로" />
+
+            <Button
+                android:id="@+id/btnForward"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="앞으로 ▶" />
+
+            <Button
+                android:id="@+id/btnReload"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="새로고침" />
+
+            <Button
+                android:id="@+id/btnHome"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:text="홈" />
+
+            <EditText
+                android:id="@+id/urlInput"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="주소(URL) 또는 검색어 입력"
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/btnGo"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="이동" />
+
+            <Button
+                android:id="@+id/btnCloseToolbar"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="닫기" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnModeToggle"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="모드: 커서" />
+
+            <Button
+                android:id="@+id/btnPicker"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="광고 직접 선택 차단" />
+
+            <Button
+                android:id="@+id/btnFilterManager"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="차단 필터 관리" />
+
+            <Button
+                android:id="@+id/btnVpnManager"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="VPN: 꺼짐" />
+
+            <Button
+                android:id="@+id/btnDesktopToggle"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="화면: PC 모드" />
+
+            <Button
+                android:id="@+id/btnBookmarkAdd"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="+ 즐겨찾기" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Element Picker Active Top HUD -->
+    <LinearLayout
+        android:id="@+id/pickerHud"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top"
+        android:background="#E67F1D1D"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/pickerInfoText"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="광고 선택 모드: 방향키로 차단할 광고 위에 커서를 올리고 가운데(OK) 버튼을 누르세요."
+            android:textColor="#FFFFFF"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnPickerCancel"
+            style="@style/TvButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="취소 (뒤로가기)" />
+    </LinearLayout>
+
+    <!-- Element Picker Confirmation Bar -->
+    <LinearLayout
+        android:id="@+id/pickerConfirmBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#F5111827"
+        android:orientation="vertical"
+        android:padding="16dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/pickerSelectedText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="선택된 요소: "
+            android:textColor="#FCA5A5"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnBlockSpecific"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="이 요소만 숨기기" />
+
+            <Button
+                android:id="@+id/btnBlockBroad"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="비슷한 광고 모두 차단" />
+
+            <Button
+                android:id="@+id/btnExpandParent"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="상위 박스로 넓히기" />
+
+            <Button
+                android:id="@+id/btnBlockIframeDomain"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="광고 도메인 차단"
+                android:visibility="gone" />
+
+            <Button
+                android:id="@+id/btnPickerConfirmCancel"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="취소" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- Home / Quick-Dial Overlay -->
+    <LinearLayout
+        android:id="@+id/homePanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F50B1120"
+        android:orientation="vertical"
+        android:padding="32dp"
+        android:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="FireTV AdBlock Browser"
+                android:textColor="@color/tv_text"
+                android:textSize="24sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnHomeVpn"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="VPN: 꺼짐" />
+
+            <Button
+                android:id="@+id/btnHomeResumeWeb"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="열려있는 페이지로 돌아가기"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="16dp"
+            android:text="리모컨 전용 브라우저 · 기본 광고/트래커 차단 및 요소 직접 선택 차단 지원"
+            android:textColor="@color/tv_text_muted"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="22dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/homeSearchInput"
+                android:layout_width="0dp"
+                android:layout_height="46dp"
+                android:layout_marginEnd="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="웹사이트 주소(예: naver.com) 또는 Google 검색어 입력"
+                android:imeOptions="actionGo"
+                android:inputType="textUri"
+                android:paddingLeft="14dp"
+                android:paddingRight="14dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="15sp" />
+
+            <Button
+                android:id="@+id/btnHomeSearchGo"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="46dp"
+                android:text="이동 / 검색" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="빠른 바로가기 (방향키로 선택)"
+            android:textColor="@color/tv_text"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/bookmarksContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="리모컨 팁: 웹페이지에서 [메뉴(≡)] = 도구창 열기 · [재생/일시정지] = 커서/스크롤 전환 · [되감기/빨리감기] = 뒤로/앞으로"
+            android:textColor="@color/tv_text_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- Filter Manager Overlay -->
+    <LinearLayout
+        android:id="@+id/filterPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F50F172A"
+        android:orientation="vertical"
+        android:padding="28dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="광고 차단 &amp; 사용자 필터 관리"
+                android:textColor="@color/tv_text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCloseFilterPanel"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="닫기" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnToggleAdBlock"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="10dp"
+                android:text="광고 차단: 켜짐" />
+
+            <Button
+                android:id="@+id/btnToggleWhitelist"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="현재 사이트 광고 허용" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/customDomainInput"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="직접 차단할 광고 도메인 입력 (예: ads.example.com)"
+                android:inputType="textUri"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnAddCustomDomain"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:text="도메인 추가" />
+        </LinearLayout>
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/filterRulesContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+
+    <!-- Windscribe VPN / Proxy Country Selector Overlay -->
+    <LinearLayout
+        android:id="@+id/vpnPanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F50F172A"
+        android:orientation="vertical"
+        android:padding="26dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="Windscribe VPN / 프록시 국가 서버 선택"
+                android:textColor="@color/tv_text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnVpnDisconnect"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="VPN 연결 해제 (직통)" />
+
+            <Button
+                android:id="@+id/btnCloseVpnPanel"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="닫기" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/vpnStatusText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:text="현재 상태: 직통 연결 (Windscribe Account → Config Generator → SOCKS5 서버 정보를 입력하세요)"
+            android:textColor="@color/tv_text_muted"
+            android:textSize="12.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnVpnProtocolToggle"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:text="SOCKS5" />
+
+            <EditText
+                android:id="@+id/vpnLabelInput"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="국가명 (예: 일본)"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/vpnHostInput"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1.8"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="서버 호스트 (예: jp.whiskergalaxy.com)"
+                android:inputType="textUri"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/vpnPortInput"
+                android:layout_width="76dp"
+                android:layout_height="40dp"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="1080"
+                android:inputType="number"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:singleLine="true"
+                android:text="1080"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/vpnUserInput"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="프록시 Username (Config Generator 발급)"
+                android:inputType="textNoSuggestions"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+
+            <EditText
+                android:id="@+id/vpnPassInput"
+                android:layout_width="0dp"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="프록시 Password"
+                android:inputType="textPassword"
+                android:paddingLeft="10dp"
+                android:paddingRight="10dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnVpnAddServer"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:layout_marginEnd="6dp"
+                android:text="서버 추가" />
+
+            <Button
+                android:id="@+id/btnVpnBulkToggle"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="40dp"
+                android:text="여러 국가 일괄등록" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/vpnBulkContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="10dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <EditText
+                android:id="@+id/vpnBulkInput"
+                android:layout_width="0dp"
+                android:layout_height="84dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:gravity="top|start"
+                android:hint="한 줄에 하나씩 입력 (국가 | 호스트 | 포트)\n예:\n미국 동부 | us-east.whiskergalaxy.com | 1080\n일본 도쿄 | jp.whiskergalaxy.com | 1080"
+                android:inputType="textMultiLine"
+                android:padding="10dp"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnVpnBulkImport"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="일괄 추가" />
+        </LinearLayout>
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/vpnServersContainer"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+    </LinearLayout>
+
+</FrameLayout>

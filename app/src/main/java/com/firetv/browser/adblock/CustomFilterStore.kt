@@ -1,0 +1,231 @@
+package com.firetv.browser.adblock
+
+import android.content.Context
+import android.content.SharedPreferences
+import org.json.JSONArray
+import org.json.JSONObject
+
+data class FilterRuleEntry(
+    val host: String,
+    val selector: String
+)
+
+class CustomFilterStore(context: Context) {
+
+    private val prefs: SharedPreferences =
+        context.getSharedPreferences("firetv_adblock_prefs", Context.MODE_PRIVATE)
+
+    private val genericCosmeticSelectors = listOf(
+        "ins.adsbygoogle",
+        "[id^=\"div-gpt-ad\"]",
+        "iframe[src*=\"doubleclick.net\"]",
+        "iframe[src*=\"googlesyndication\"]",
+        "iframe[src*=\"adfit.kakao.com\"]",
+        "iframe[src*=\"mobon.net\"]",
+        ".kakao_ad_area",
+        "[data-ad-slot]"
+    )
+
+    fun isAdBlockEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, true)
+
+    fun setAdBlockEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_ENABLED, enabled).apply()
+    }
+
+    fun isDesktopMode(): Boolean = prefs.getBoolean(KEY_DESKTOP_MODE, true)
+
+    fun setDesktopMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_DESKTOP_MODE, enabled).apply()
+    }
+
+    fun getWhitelistedSites(): Set<String> {
+        val raw = prefs.getStringSet(KEY_WHITELIST, emptySet()) ?: emptySet()
+        return raw.map { it.lowercase() }.toSet()
+    }
+
+    fun isSiteWhitelisted(host: String): Boolean {
+        val clean = host.lowercase().removePrefix("www.")
+        return getWhitelistedSites().contains(clean)
+    }
+
+    fun toggleWhitelistSite(host: String): Boolean {
+        val clean = host.lowercase().removePrefix("www.")
+        val current = getWhitelistedSites().toMutableSet()
+        val nowWhitelisted = if (current.contains(clean)) {
+            current.remove(clean)
+            false
+        } else {
+            current.add(clean)
+            true
+        }
+        prefs.edit().putStringSet(KEY_WHITELIST, current).apply()
+        return nowWhitelisted
+    }
+
+    fun getCustomBlockedDomains(): Set<String> {
+        val raw = prefs.getStringSet(KEY_CUSTOM_DOMAINS, emptySet()) ?: emptySet()
+        return raw.map { it.lowercase() }.toSet()
+    }
+
+    fun addCustomBlockedDomain(domain: String) {
+        val clean = domain.trim().lowercase().removePrefix("www.")
+        if (clean.isEmpty()) return
+        val current = getCustomBlockedDomains().toMutableSet()
+        current.add(clean)
+        prefs.edit().putStringSet(KEY_CUSTOM_DOMAINS, current).apply()
+    }
+
+    fun removeCustomBlockedDomain(domain: String) {
+        val clean = domain.trim().lowercase().removePrefix("www.")
+        val current = getCustomBlockedDomains().toMutableSet()
+        current.remove(clean)
+        prefs.edit().putStringSet(KEY_CUSTOM_DOMAINS, current).apply()
+    }
+
+    fun addSelectorRule(host: String, selector: String) {
+        val cleanHost = host.trim().lowercase().removePrefix("www.")
+        val cleanSelector = selector.trim()
+        if (cleanHost.isEmpty() || cleanSelector.isEmpty()) return
+
+        val map = loadSelectorMap()
+        val list = map.getOrPut(cleanHost) { mutableListOf() }
+        if (!list.contains(cleanSelector)) {
+            list.add(cleanSelector)
+            saveSelectorMap(map)
+        }
+    }
+
+    fun removeSelectorRule(host: String, selector: String) {
+        val cleanHost = host.trim().lowercase().removePrefix("www.")
+        val map = loadSelectorMap()
+        val list = map[cleanHost] ?: return
+        list.remove(selector)
+        if (list.isEmpty()) {
+            map.remove(cleanHost)
+        }
+        saveSelectorMap(map)
+    }
+
+    fun clearAllRulesForHost(host: String) {
+        val cleanHost = host.trim().lowercase().removePrefix("www.")
+        val map = loadSelectorMap()
+        map.remove(cleanHost)
+        saveSelectorMap(map)
+    }
+
+    fun getSelectorsForHost(host: String?): List<String> {
+        if (host.isNullOrBlank()) return emptyList()
+        val clean = host.lowercase().removePrefix("www.")
+        return loadSelectorMap()[clean].orEmpty()
+    }
+
+    fun getAllSelectorRules(): List<FilterRuleEntry> {
+        val map = loadSelectorMap()
+        val result = mutableListOf<FilterRuleEntry>()
+        map.forEach { (host, selectors) ->
+            selectors.forEach { sel ->
+                result.add(FilterRuleEntry(host, sel))
+            }
+        }
+        return result
+    }
+
+    fun buildCosmeticInjectionJs(pageUrl: String?): String {
+        if (!isAdBlockEnabled()) {
+            return removeCosmeticStyleJs()
+        }
+        val host = AdBlockEngine.extractHost(pageUrl)
+        if (host != null && isSiteWhitelisted(host)) {
+            return removeCosmeticStyleJs()
+        }
+
+        val combined = mutableListOf<String>()
+        combined.addAll(genericCosmeticSelectors)
+        combined.addAll(getSelectorsForHost(host))
+        combined.addAll(getSelectorsForHost("*"))
+
+        if (combined.isEmpty()) return ""
+
+        val cssText = combined.distinct().joinToString("\n") { selector ->
+            "$selector { display: none !important; visibility: hidden !important; opacity: 0 !important; pointer-events: none !important; }"
+        }
+        val escapedCss = JSONObject.quote(cssText)
+
+        return """
+            (function() {
+                var css = $escapedCss;
+                function applyStyle() {
+                    var head = document.head || document.documentElement;
+                    if (!head) return;
+                    var existing = document.getElementById('__firetv_adblock_style');
+                    if (!existing) {
+                        existing = document.createElement('style');
+                        existing.id = '__firetv_adblock_style';
+                        head.appendChild(existing);
+                    }
+                    if (existing.textContent !== css) {
+                        existing.textContent = css;
+                    }
+                }
+                applyStyle();
+                if (!window.__firetvAdblockObserver && document.documentElement) {
+                    window.__firetvAdblockObserver = new MutationObserver(function() {
+                        if (!document.getElementById('__firetv_adblock_style')) {
+                            applyStyle();
+                        }
+                    });
+                    window.__firetvAdblockObserver.observe(document.documentElement, { childList: true, subtree: true });
+                }
+            })();
+        """.trimIndent()
+    }
+
+    private fun removeCosmeticStyleJs(): String {
+        return """
+            (function() {
+                var el = document.getElementById('__firetv_adblock_style');
+                if (el && el.parentNode) el.parentNode.removeChild(el);
+            })();
+        """.trimIndent()
+    }
+
+    private fun loadSelectorMap(): MutableMap<String, MutableList<String>> {
+        val raw = prefs.getString(KEY_SELECTORS_JSON, "{}") ?: "{}"
+        val map = mutableMapOf<String, MutableList<String>>()
+        try {
+            val obj = JSONObject(raw)
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val host = keys.next()
+                val arr = obj.optJSONArray(host) ?: continue
+                val list = mutableListOf<String>()
+                for (i in 0 until arr.length()) {
+                    val sel = arr.optString(i).trim()
+                    if (sel.isNotEmpty()) list.add(sel)
+                }
+                if (list.isNotEmpty()) map[host] = list
+            }
+        } catch (_: Exception) {
+            // ignore corrupted prefs
+        }
+        return map
+    }
+
+    private fun saveSelectorMap(map: Map<String, List<String>>) {
+        val obj = JSONObject()
+        map.forEach { (host, list) ->
+            val arr = JSONArray()
+            list.forEach { arr.put(it) }
+            obj.put(host, arr)
+        }
+        prefs.edit().putString(KEY_SELECTORS_JSON, obj.toString()).apply()
+    }
+
+    companion object {
+        private const val KEY_ENABLED = "adblock_enabled"
+        private const val KEY_DESKTOP_MODE = "desktop_mode"
+        private const val KEY_WHITELIST = "whitelisted_sites"
+        private const val KEY_CUSTOM_DOMAINS = "custom_blocked_domains"
+        private const val KEY_SELECTORS_JSON = "custom_selectors_json"
+    }
+}

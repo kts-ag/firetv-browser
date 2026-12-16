@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -52,6 +54,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var cursorOverlay: CursorOverlayView
     private lateinit var progressBar: ProgressBar
     private lateinit var modeBadge: TextView
+    private lateinit var videoOsdText: TextView
 
     private lateinit var toolbarPanel: LinearLayout
     private lateinit var urlInput: EditText
@@ -132,6 +135,11 @@ class MainActivity : AppCompatActivity() {
     private var dpadRepeatBoost = 1f
     private var lastDpadTimeMs = 0L
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var pendingSeekKey: Int? = null
+    private var pendingSeekRunnable: Runnable? = null
+    private var hideOsdRunnable: Runnable? = null
+
     private val desktopUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
@@ -156,6 +164,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mainHandler.removeCallbacksAndMessages(null)
         proxyRelay.stop()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             runCatching {
@@ -171,6 +180,7 @@ class MainActivity : AppCompatActivity() {
         cursorOverlay = findViewById(R.id.cursorOverlay)
         progressBar = findViewById(R.id.progressBar)
         modeBadge = findViewById(R.id.modeBadge)
+        videoOsdText = findViewById(R.id.videoOsdText)
 
         toolbarPanel = findViewById(R.id.toolbarPanel)
         urlInput = findViewById(R.id.urlInput)
@@ -308,6 +318,8 @@ class MainActivity : AppCompatActivity() {
                 fullscreenContainer.addView(view)
                 fullscreenContainer.visibility = View.VISIBLE
                 cursorOverlay.visibility = View.GONE
+                modeBadge.visibility = View.GONE
+                progressBar.visibility = View.GONE
             }
 
             override fun onHideCustomView() {
@@ -988,6 +1000,7 @@ class MainActivity : AppCompatActivity() {
             pickerConfirmBar.visibility == View.VISIBLE
 
         cursorOverlay.cursorEnabled = !overlayOpen && !scrollMode && customFullscreenView == null
+        modeBadge.visibility = if (customFullscreenView == null) View.VISIBLE else View.GONE
         btnModeToggle.text = if (scrollMode) "모드: 스크롤" else "모드: 커서"
         btnDesktopToggle.text =
             if (filterStore.isDesktopMode()) "화면: PC 모드" else "화면: 모바일 모드"
@@ -1020,10 +1033,25 @@ class MainActivity : AppCompatActivity() {
         val keyCode = event.keyCode
         val action = event.action
 
-        // Fullscreen video back handling
-        if (customFullscreenView != null && keyCode == KeyEvent.KEYCODE_BACK && action == KeyEvent.ACTION_UP) {
-            hideCustomFullscreenView()
-            return true
+        // Fullscreen video remote handling (Back exits, Play/Pause & Rewind/FF control video)
+        if (customFullscreenView != null) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_BACK -> {
+                    if (action == KeyEvent.ACTION_UP) hideCustomFullscreenView()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (action == KeyEvent.ACTION_DOWN) toggleFullscreenVideoPlayPause()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_REWIND,
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                    if (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                        handleFullscreenSeekKey(keyCode)
+                    }
+                    return true
+                }
+            }
         }
 
         // Menu button toggles top toolbar when browsing
@@ -1054,18 +1082,30 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
-        // Play/Pause toggles Cursor Mode <-> Scroll Mode when browsing
-        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE && action == KeyEvent.ACTION_DOWN && !isOverlayMenuVisible()) {
+        // Play/Pause toggles Cursor Mode <-> Scroll Mode when browsing (not in fullscreen video)
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE &&
+            action == KeyEvent.ACTION_DOWN &&
+            !isOverlayMenuVisible() &&
+            customFullscreenView == null
+        ) {
             toggleScrollMode()
             return true
         }
 
-        // Rewind / Fast-Forward for Back / Forward history
-        if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND && action == KeyEvent.ACTION_DOWN && !isOverlayMenuVisible()) {
+        // Rewind / Fast-Forward for Back / Forward history ONLY when browsing normally
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_REWIND &&
+            action == KeyEvent.ACTION_DOWN &&
+            !isOverlayMenuVisible() &&
+            customFullscreenView == null
+        ) {
             if (webView.canGoBack()) webView.goBack()
             return true
         }
-        if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD && action == KeyEvent.ACTION_DOWN && !isOverlayMenuVisible()) {
+        if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD &&
+            action == KeyEvent.ACTION_DOWN &&
+            !isOverlayMenuVisible() &&
+            customFullscreenView == null
+        ) {
             if (webView.canGoForward()) webView.goForward()
             return true
         }
@@ -1202,13 +1242,124 @@ class MainActivity : AppCompatActivity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private fun handleFullscreenSeekKey(keyCode: Int) {
+        val dir = if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) 1 else -1
+        val existingRunnable = pendingSeekRunnable
+        if (pendingSeekKey == keyCode && existingRunnable != null) {
+            // Second consecutive press within window -> 10s jump
+            mainHandler.removeCallbacks(existingRunnable)
+            pendingSeekKey = null
+            pendingSeekRunnable = null
+            seekFullscreenVideo(dir * 10)
+            return
+        }
+
+        // Cancel any pending opposite-direction seek
+        existingRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingSeekKey = null
+            pendingSeekRunnable = null
+            seekFullscreenVideo(dir * 5)
+        }
+        pendingSeekKey = keyCode
+        pendingSeekRunnable = runnable
+        mainHandler.postDelayed(runnable, 300L)
+    }
+
+    private fun seekFullscreenVideo(deltaSeconds: Int) {
+        val js = """
+            (function() {
+                function collectVideos(doc, out) {
+                    if (!doc) return;
+                    var vids = doc.querySelectorAll('video');
+                    for (var i = 0; i < vids.length; i++) out.push(vids[i]);
+                    var frames = doc.querySelectorAll('iframe');
+                    for (var j = 0; j < frames.length; j++) {
+                        try { collectVideos(frames[j].contentDocument, out); } catch (e) {}
+                    }
+                }
+                var list = [];
+                collectVideos(document, list);
+                if (!list.length) return 'none';
+                var target = list[0];
+                var bestScore = -1;
+                for (var k = 0; k < list.length; k++) {
+                    var v = list[k];
+                    var r = v.getBoundingClientRect();
+                    var area = (r.width || 0) * (r.height || 0);
+                    var score = (!v.paused ? 100000000 : 0) + area;
+                    if (score > bestScore) { bestScore = score; target = v; }
+                }
+                var dur = isFinite(target.duration) ? target.duration : Number.MAX_SAFE_INTEGER;
+                var next = Math.max(0, Math.min(dur, (target.currentTime || 0) + ($deltaSeconds)));
+                target.currentTime = next;
+                return 'ok';
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js, null)
+        val label = if (deltaSeconds < 0) "⏪ ${-deltaSeconds}초 뒤로" else "⏩ +${deltaSeconds}초 앞으로"
+        showVideoOsd(label)
+    }
+
+    private fun toggleFullscreenVideoPlayPause() {
+        val js = """
+            (function() {
+                function collectVideos(doc, out) {
+                    if (!doc) return;
+                    var vids = doc.querySelectorAll('video');
+                    for (var i = 0; i < vids.length; i++) out.push(vids[i]);
+                    var frames = doc.querySelectorAll('iframe');
+                    for (var j = 0; j < frames.length; j++) {
+                        try { collectVideos(frames[j].contentDocument, out); } catch (e) {}
+                    }
+                }
+                var list = [];
+                collectVideos(document, list);
+                if (!list.length) return 'none';
+                var target = list[0];
+                var bestArea = -1;
+                for (var k = 0; k < list.length; k++) {
+                    var r = list[k].getBoundingClientRect();
+                    var area = (r.width || 0) * (r.height || 0);
+                    if (area > bestArea) { bestArea = area; target = list[k]; }
+                }
+                if (target.paused) { target.play(); return 'play'; }
+                else { target.pause(); return 'pause'; }
+            })();
+        """.trimIndent()
+        webView.evaluateJavascript(js) { raw ->
+            val msg = when {
+                raw?.contains("play") == true -> "▶ 재생"
+                raw?.contains("pause") == true -> "⏸ 일시정지"
+                else -> return@evaluateJavascript
+            }
+            showVideoOsd(msg)
+        }
+    }
+
+    private fun showVideoOsd(message: String) {
+        hideOsdRunnable?.let { mainHandler.removeCallbacks(it) }
+        videoOsdText.text = message
+        videoOsdText.visibility = View.VISIBLE
+        val r = Runnable { videoOsdText.visibility = View.GONE }
+        hideOsdRunnable = r
+        mainHandler.postDelayed(r, 1200L)
+    }
+
     private fun hideCustomFullscreenView() {
+        pendingSeekRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSeekKey = null
+        pendingSeekRunnable = null
+        hideOsdRunnable?.let { mainHandler.removeCallbacks(it) }
+        videoOsdText.visibility = View.GONE
         customFullscreenView?.let { fullscreenContainer.removeView(it) }
         customFullscreenView = null
         customFullscreenCallback?.onCustomViewHidden()
         customFullscreenCallback = null
         fullscreenContainer.visibility = View.GONE
         cursorOverlay.visibility = View.VISIBLE
+        modeBadge.visibility = View.VISIBLE
+        updateUiStates()
     }
 
     private fun createTvButton(label: String): Button {

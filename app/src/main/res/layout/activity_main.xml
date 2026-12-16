@@ -17,6 +17,22 @@
         android:background="#000000"
         android:visibility="gone" />
 
+    <TextView
+        android:id="@+id/videoOsdText"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="top|center_horizontal"
+        android:layout_marginTop="28dp"
+        android:background="#CC0F172A"
+        android:paddingLeft="18dp"
+        android:paddingTop="10dp"
+        android:paddingRight="18dp"
+        android:paddingBottom="10dp"
+        android:textColor="@color/tv_text"
+        android:textSize="16sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
     <com.firetv.browser.ui.CursorOverlayView
         android:id="@+id/cursorOverlay"
         android:layout_width="match_parent"

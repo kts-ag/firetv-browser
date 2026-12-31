@@ -31,19 +31,38 @@ Amazon Fire TV Stick 리모컨으로 조작할 수 있는 광고/트래커 차�
    - **[여러 국가 일괄등록]** 기능으로 `국가명 | 호스트 | 포트` 형식의 여러 국가 서버를 한 번에 추가하고, `[연결 테스트]`로 인증·접속 여부를 바로 확인할 수 있습니다.
    - *(참고: `.ovpn`/`.conf` OpenVPN·WireGuard 파일 기반 시스템 전체 VPN은 공식 Windscribe/WireGuard 앱에서 사용하며, 본 브라우저 내장 기능은 브라우저 전용 SOCKS5/HTTP 프록시 터널로 동작합니다.)*
 
+5. **내장 한글(두벌식)/영문/특수문자 가상 키보드**
+   - Fire TV 기본 키보드에 한글이 없어도, **홈 검색창·상단 주소창·웹페이지 내 검색창/입력란(`input`, `textarea`, `contenteditable`)**을 리모컨 `OK`로 누르면 내장 한글 키보드가 자동으로 열립니다.
+   - 상단 도구창(`[메뉴] → [한글 키보드]`)에서도 언제든 수동으로 열 수 있습니다.
+   - **표준 두벌식 한글 조합**(쌍자음·복합모음·겹받침·도깨비불·자모 단위 삭제) 및 리모컨 단축키(`[⏪]` 지우기, `[⏯]` 한/영 전환, `[⏩]` 띄어쓰기, `[≡]` 쌍자음/대문자, `[↩]` 닫기)를 지원합니다.
+
 ---
 
-## APK 빌드 방법
+## APK 빌드 및 Fire TV 설치 방법
 
-> 현재 PC에 Android Studio/SDK가 설치되어 있지 않다면 **방법 A(GitHub Actions)**가 가장 간편합니다.
+> `main` 브랜치에 푸시되거나 GitHub Actions에서 워크플로우를 실행하면 자동으로 테스트·빌드 후 **`latest` Release**에 `firetv-browser.apk`가 배포됩니다.
 
-### 방법 A: GitHub Actions로 클라우드에서 APK 자동 빌드 (권장)
-1. GitHub에 새 저장소(`main` 브랜치)를 만들고 `firetv-browser` 폴더 내용을 업로드합니다.
-   - **주의**: 웹 브라우저에서 드래그 앤 드롭으로 올릴 때는 숨김 폴더(`.github`)가 빠질 수 있으니, **Git / GitHub Desktop**으로 푸시하거나 GitHub 웹에서 `.github/workflows/build-apk.yml` 파일이 정상 포함되었는지 꼭 확인하세요.
-2. 저장소의 **Actions** 탭으로 이동하면 `Build FireTV Browser APK` 워크플로우가 자동 실행됩니다(필요 시 **Run workflow** 버튼으로 수동 실행).
-3. 빌드 완료 후 하단 **Artifacts**의 **`firetv-browser-debug-apk`**를 다운로드해 압축을 풀면 `app-debug.apk`를 얻을 수 있습니다.
+### 방법 A: Fire TV에서 바로 설치 (GitHub Release + Downloader 앱)
+1. **저장소가 Public인 경우** (PC 없이 바로 설치 가능):
+   - Fire TV Stick에 **Downloader** 앱을 설치하고, 개발자 옵션에서 `알 수 없는 출처 앱 설치`를 허용합니다.
+   - Downloader 주소창에 아래 고정 URL을 입력하면 최신 APK가 바로 다운로드되어 설치됩니다:
+     ```
+     https://github.com/kts-ag/firetv-browser/releases/download/latest/firetv-browser.apk
+     ```
+2. **저장소가 Private인 경우**:
+   - Downloader 앱은 GitHub 로그인이 되지 않아 Private Release에 직접 접근할 수 없습니다.
+   - 스마트폰/PC에서 GitHub 로그인 후 저장소의 **Releases → `latest` → `firetv-browser.apk`**를 다운로드한 뒤,
+     - **스마트폰**: *Send Files to TV* 또는 *Easy Fire Tools* 앱으로 Fire TV에 전송해 설치하거나,
+     - **PC**: 아래 ADB 명령으로 설치하세요.
 
-### 방법 B: Android Studio로 로컬 빌드
+### 방법 B: PC에서 ADB로 설치
+```bash
+adb connect <FireTV_IP>:5555
+adb install -r firetv-browser.apk
+```
+*(참고: GitHub Actions 디버그 빌드는 실행마다 임시 디버그 서명 키를 사용하므로, 기존 버전을 덮어쓸 때 서명 충돌이 나면 기존 앱을 먼저 삭제 후 설치하세요.)*
+
+### 방법 C: Android Studio로 로컬 빌드
 1. **Android Studio**에서 `firetv-browser` 폴더를 엽니다.
 2. Gradle 동기화 완료 후 상단 메뉴 **Build → Build Bundle(s) / APK(s) → Build APK(s)**를 실행합니다.
 3. 생성된 `app/build/outputs/apk/debug/app-debug.apk`를 Fire TV Stick에 `adb install app-debug.apk`로 설치합니다.

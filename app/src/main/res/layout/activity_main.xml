@@ -122,9 +122,9 @@
                 android:layout_marginEnd="6dp"
                 android:layout_weight="1"
                 android:background="@drawable/btn_tv_bg"
-                android:hint="주소(URL) 또는 검색어 입력"
+                android:hint="주소(URL) 또는 한글 검색어 입력 (OK = 한글 키보드)"
                 android:imeOptions="actionGo"
-                android:inputType="textUri"
+                android:inputType="text"
                 android:paddingLeft="12dp"
                 android:paddingRight="12dp"
                 android:singleLine="true"
@@ -162,6 +162,14 @@
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="6dp"
                 android:text="모드: 커서" />
+
+            <Button
+                android:id="@+id/btnKoreanKeyboard"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:text="한글 키보드" />
 
             <Button
                 android:id="@+id/btnPicker"
@@ -366,9 +374,9 @@
                 android:layout_marginEnd="10dp"
                 android:layout_weight="1"
                 android:background="@drawable/btn_tv_bg"
-                android:hint="웹사이트 주소(예: naver.com) 또는 Google 검색어 입력"
+                android:hint="웹사이트 주소 또는 한글 검색어 입력 (OK = 한글 키보드)"
                 android:imeOptions="actionGo"
-                android:inputType="textUri"
+                android:inputType="text"
                 android:paddingLeft="14dp"
                 android:paddingRight="14dp"
                 android:singleLine="true"
@@ -409,7 +417,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="10dp"
-            android:text="리모컨 팁: 웹페이지에서 [메뉴(≡)] = 도구창 열기 · [재생/일시정지] = 커서/스크롤 전환 · [되감기/빨리감기] = 뒤로/앞으로"
+            android:text="리모컨 팁: 입력창에서 [OK] = 내장 한글 키보드 · [메뉴(≡)] = 도구창 · [재생/일시정지] = 커서/스크롤 전환 · [되감기/빨리감기] = 뒤로/앞으로"
             android:textColor="@color/tv_text_muted"
             android:textSize="12sp" />
     </LinearLayout>
@@ -722,5 +730,13 @@
                 android:orientation="vertical" />
         </ScrollView>
     </LinearLayout>
+
+    <!-- Built-in Korean/English/Symbols Virtual Keyboard Overlay for Fire TV Remote -->
+    <com.firetv.browser.ime.KoreanKeyboardOverlay
+        android:id="@+id/koreanKeyboardOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:visibility="gone" />
 
 </FrameLayout>

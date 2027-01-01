@@ -169,6 +169,40 @@ class CustomFilterStore(context: Context) {
         return result
     }
 
+    fun exportBackupData(): FilterBackupData {
+        return FilterBackupData(
+            version = FilterBackupData.CURRENT_VERSION,
+            adBlockEnabled = isAdBlockEnabled(),
+            redirectGuardEnabled = isRedirectGuardEnabled(),
+            whitelistedSites = getWhitelistedSites(),
+            customBlockedDomains = getCustomBlockedDomains(),
+            redirectLockedSites = getRedirectLockedSites(),
+            selectorRules = loadSelectorMap().mapValues { it.value.toList() }
+        )
+    }
+
+    fun exportToJson(): String {
+        return FilterBackupCodec.encode(exportBackupData())
+    }
+
+    fun importFromJson(rawJson: String, replaceExisting: Boolean): Result<FilterImportSummary> {
+        val decoded = FilterBackupCodec.decode(rawJson).getOrElse { return Result.failure(it) }
+        val finalData = if (replaceExisting) {
+            decoded
+        } else {
+            FilterBackupCodec.merge(exportBackupData(), decoded)
+        }
+        prefs.edit()
+            .putBoolean(KEY_ENABLED, finalData.adBlockEnabled)
+            .putBoolean(KEY_REDIRECT_GUARD, finalData.redirectGuardEnabled)
+            .putStringSet(KEY_WHITELIST, finalData.whitelistedSites)
+            .putStringSet(KEY_CUSTOM_DOMAINS, finalData.customBlockedDomains)
+            .putStringSet(KEY_REDIRECT_LOCKED_SITES, finalData.redirectLockedSites)
+            .apply()
+        saveSelectorMap(finalData.selectorRules)
+        return Result.success(FilterBackupCodec.summarize(decoded))
+    }
+
     fun buildCosmeticInjectionJs(pageUrl: String?): String {
         if (!isAdBlockEnabled()) {
             return removeCosmeticStyleJs()

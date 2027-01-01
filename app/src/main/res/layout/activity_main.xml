@@ -464,6 +464,14 @@
                 android:textStyle="bold" />
 
             <Button
+                android:id="@+id/btnFilterBackupToggle"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="내보내기 / 불러오기" />
+
+            <Button
                 android:id="@+id/btnCloseFilterPanel"
                 style="@style/TvButton"
                 android:layout_width="wrap_content"
@@ -518,7 +526,7 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
+            android:layout_marginBottom="12dp"
             android:orientation="horizontal">
 
             <EditText
@@ -543,6 +551,121 @@
                 android:layout_width="wrap_content"
                 android:layout_height="42dp"
                 android:text="도메인 추가" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/filterBackupContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:background="#1E293B"
+            android:orientation="vertical"
+            android:padding="12dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/filterBackupStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:text="필터 백업 파일: Download/firetv_browser_filters.json (내보내기 시 클립보드에도 복사됨)"
+                android:textColor="@color/tv_text_muted"
+                android:textSize="12sp" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:fillViewport="true"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnFilterExportFile"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:text="파일로 내보내기" />
+
+                    <Button
+                        android:id="@+id/btnFilterImportFileMerge"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:text="파일 불러오기 (병합)" />
+
+                    <Button
+                        android:id="@+id/btnFilterImportFileReplace"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:text="파일 불러오기 (덮어쓰기)" />
+
+                    <Button
+                        android:id="@+id/btnFilterImportPicker"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="다른 파일 선택" />
+                </LinearLayout>
+            </HorizontalScrollView>
+
+            <EditText
+                android:id="@+id/filterBackupJsonInput"
+                android:layout_width="match_parent"
+                android:layout_height="72dp"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/btn_tv_bg"
+                android:gravity="top|start"
+                android:hint="내보내기 시 JSON 백업 내용이 표시됩니다. JSON을 붙여넣은 뒤 아래 버튼으로 불러올 수 있습니다."
+                android:inputType="textMultiLine"
+                android:padding="8dp"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="11.5sp" />
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:fillViewport="true"
+                android:scrollbars="none">
+
+                <LinearLayout
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <Button
+                        android:id="@+id/btnFilterPasteClipboard"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:text="클립보드 붙여넣기" />
+
+                    <Button
+                        android:id="@+id/btnFilterImportTextMerge"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginEnd="6dp"
+                        android:text="텍스트 불러오기 (병합)" />
+
+                    <Button
+                        android:id="@+id/btnFilterImportTextReplace"
+                        style="@style/TvButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="텍스트 불러오기 (덮어쓰기)" />
+                </LinearLayout>
+            </HorizontalScrollView>
         </LinearLayout>
 
         <ScrollView

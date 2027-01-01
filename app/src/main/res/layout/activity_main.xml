@@ -222,7 +222,15 @@
                     style="@style/TvButton"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
                     android:text="+ 즐겨찾기" />
+
+                <Button
+                    android:id="@+id/btnCheckUpdate"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="업데이트" />
             </LinearLayout>
         </HorizontalScrollView>
     </LinearLayout>
@@ -359,6 +367,14 @@
                 android:text="VPN: 꺼짐" />
 
             <Button
+                android:id="@+id/btnHomeUpdate"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:text="업데이트 확인" />
+
+            <Button
                 android:id="@+id/btnHomeResumeWeb"
                 style="@style/TvButton"
                 android:layout_width="wrap_content"
@@ -368,6 +384,7 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/homeSubtitleText"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
@@ -407,14 +424,29 @@
                 android:text="이동 / 검색" />
         </LinearLayout>
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginBottom="10dp"
-            android:text="빠른 바로가기 (방향키로 선택)"
-            android:textColor="@color/tv_text"
-            android:textSize="15sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="빠른 바로가기 / 즐겨찾기 (방향키로 선택)"
+                android:textColor="@color/tv_text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnHomeBackup"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="즐겨찾기·필터 백업" />
+        </LinearLayout>
 
         <ScrollView
             android:layout_width="match_parent"
@@ -458,7 +490,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:text="광고 차단 &amp; 사용자 필터 관리"
+                android:text="광고 차단 &amp; 사용자 필터·즐겨찾기 관리"
                 android:textColor="@color/tv_text"
                 android:textSize="20sp"
                 android:textStyle="bold" />
@@ -469,7 +501,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginEnd="8dp"
-                android:text="내보내기 / 불러오기" />
+                android:text="필터·즐겨찾기 백업" />
 
             <Button
                 android:id="@+id/btnCloseFilterPanel"
@@ -568,7 +600,7 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginBottom="8dp"
-                android:text="필터 백업 파일: Download/firetv_browser_filters.json (내보내기 시 클립보드에도 복사됨)"
+                android:text="필터·즐겨찾기 통합 백업: Download/firetv_browser_filters.json (내보내기 시 클립보드에도 복사됨)"
                 android:textColor="@color/tv_text_muted"
                 android:textSize="12sp" />
 
@@ -889,6 +921,259 @@
                 android:layout_height="wrap_content"
                 android:orientation="vertical" />
         </ScrollView>
+    </LinearLayout>
+
+    <!-- In-App Manual Update Overlay (GitHub Release) -->
+    <LinearLayout
+        android:id="@+id/updatePanel"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F50F172A"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:padding="28dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="14dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:text="앱 수동 업데이트 (GitHub Release)"
+                android:textColor="@color/tv_text"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btnCloseUpdatePanel"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="닫기" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/updateCurrentVersionText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:text="현재 설치된 버전: v1.3.0"
+            android:textColor="@color/tv_text_muted"
+            android:textSize="13.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            android:background="#1E293B"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:id="@+id/updateStatusText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="6dp"
+                android:text="아래 [지금 업데이트 확인]을 눌러 GitHub 최신 버전을 확인하세요."
+                android:textColor="@color/tv_text"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/updateNotesText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="10dp"
+                android:textColor="@color/tv_text_muted"
+                android:textSize="13sp"
+                android:visibility="gone" />
+
+            <ProgressBar
+                android:id="@+id/updateProgressBar"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="8dp"
+                android:max="100"
+                android:progressTint="@color/tv_accent"
+                android:visibility="gone" />
+        </LinearLayout>
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="18dp"
+            android:fillViewport="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnUpdateCheckNow"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="지금 업데이트 확인" />
+
+                <Button
+                    android:id="@+id/btnUpdateDownloadInstall"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/kb_key_primary_bg"
+                    android:enabled="false"
+                    android:text="다운로드 및 설치" />
+
+                <Button
+                    android:id="@+id/btnUpdateOpenGithub"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="GitHub 릴리스 페이지 열기" />
+            </LinearLayout>
+        </HorizontalScrollView>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:text="비공개(Private) 저장소용 GitHub 토큰 (Public 저장소라면 입력 불필요)"
+            android:textColor="@color/tv_text_muted"
+            android:textSize="12.5sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:orientation="horizontal">
+
+            <EditText
+                android:id="@+id/updateTokenInput"
+                android:layout_width="0dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:background="@drawable/btn_tv_bg"
+                android:hint="ghp_... 또는 github_pat_... (선택 사항)"
+                android:inputType="textPassword"
+                android:paddingLeft="12dp"
+                android:paddingRight="12dp"
+                android:singleLine="true"
+                android:textColor="@color/tv_text"
+                android:textColorHint="@color/tv_text_muted"
+                android:textSize="13sp" />
+
+            <Button
+                android:id="@+id/btnUpdateSaveToken"
+                style="@style/TvButton"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:text="토큰 저장" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="안내: v1.3.0부터 고정 디버그 서명 키가 적용되어, v1.3.0 이상으로 한 번 설치한 뒤부터는 기존 앱 삭제 없이 바로 덮어쓰기 업데이트가 가능합니다."
+            android:textColor="@color/tv_text_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- External Site Redirect Confirmation Bar (Fire TV Remote Optimized) -->
+    <LinearLayout
+        android:id="@+id/redirectConfirmBar"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:background="#F7111827"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:padding="18dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/redirectConfirmTitleText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:text="🛡️ 외부 사이트 이동 감지"
+            android:textColor="@color/tv_warning"
+            android:textSize="15sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/redirectConfirmMessageText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="4dp"
+            android:text="다른 사이트로 이동하려고 합니다. 현재 페이지에 머무르시겠습니까?"
+            android:textColor="@color/tv_text"
+            android:textSize="13.5sp" />
+
+        <TextView
+            android:id="@+id/redirectConfirmUrlText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="12dp"
+            android:ellipsize="end"
+            android:singleLine="true"
+            android:textColor="@color/tv_text_muted"
+            android:textSize="12sp" />
+
+        <HorizontalScrollView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:fillViewport="true"
+            android:scrollbars="none">
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnRedirectStay"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:background="@drawable/kb_key_primary_bg"
+                    android:text="이 사이트에 머물기" />
+
+                <Button
+                    android:id="@+id/btnRedirectBlockDomain"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="이 도메인 영구 차단" />
+
+                <Button
+                    android:id="@+id/btnRedirectLockSite"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="8dp"
+                    android:text="현재 사이트 완전잠금" />
+
+                <Button
+                    android:id="@+id/btnRedirectProceed"
+                    style="@style/TvButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="외부 사이트로 이동" />
+            </LinearLayout>
+        </HorizontalScrollView>
     </LinearLayout>
 
     <!-- Built-in Korean/English/Symbols Virtual Keyboard Overlay for Fire TV Remote -->

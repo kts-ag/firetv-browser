@@ -35,14 +35,30 @@ jobs:
       - name: Build Debug APK
         run: gradle assembleDebug
 
-      - name: Prepare APK file
-        run: cp app/build/outputs/apk/debug/app-debug.apk firetv-browser.apk
+      - name: Prepare APK and version.json
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk firetv-browser.apk
+          VERSION_CODE=$(grep -E 'versionCode\s*=' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]//g')
+          VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          COMMIT_SHORT="${GITHUB_SHA::7}"
+          COMMIT_MSG=$(git log -1 --pretty=%s)
+          jq -n \
+            --argjson versionCode "${VERSION_CODE:-1}" \
+            --arg versionName "${VERSION_NAME:-1.0.0}" \
+            --arg commit "$COMMIT_SHORT" \
+            --arg apkUrl "https://github.com/${GITHUB_REPOSITORY}/releases/download/latest/firetv-browser.apk" \
+            --arg releaseUrl "https://github.com/${GITHUB_REPOSITORY}/releases/tag/latest" \
+            --arg notes "$COMMIT_MSG" \
+            '{versionCode: $versionCode, versionName: $versionName, commit: $commit, apkUrl: $apkUrl, releaseUrl: $releaseUrl, notes: $notes}' > version.json
+          cat version.json
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: firetv-browser-debug-apk
-          path: firetv-browser.apk
+          path: |
+            firetv-browser.apk
+            version.json
           retention-days: 30
 
       - name: Publish latest GitHub Release APK
@@ -51,11 +67,12 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="latest"
-          TITLE="FireTV Browser Latest (${GITHUB_SHA::7})"
-          NOTES=$(printf '자동 빌드된 최신 FireTV AdBlock Browser APK입니다.\n\n- Commit: `%s`\n- APK 파일: `firetv-browser.apk`\n- 고정 다운로드 주소(Public 저장소일 때 Fire TV Downloader 앱에서 바로 사용 가능):\n  https://github.com/%s/releases/download/latest/firetv-browser.apk' "${GITHUB_SHA::7}" "$GITHUB_REPOSITORY")
+          VERSION_NAME=$(jq -r .versionName version.json)
+          TITLE="FireTV Browser v${VERSION_NAME} (${GITHUB_SHA::7})"
+          NOTES=$(printf '자동 빌드된 최신 FireTV AdBlock Browser APK입니다.\n\n- Version: `v%s`\n- Commit: `%s`\n- APK 파일: `firetv-browser.apk`\n- 고정 다운로드 주소:\n  https://github.com/%s/releases/download/latest/firetv-browser.apk' "$VERSION_NAME" "${GITHUB_SHA::7}" "$GITHUB_REPOSITORY")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" firetv-browser.apk --clobber
+            gh release upload "$TAG" firetv-browser.apk version.json --clobber
             gh release edit "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
           else
-            gh release create "$TAG" firetv-browser.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
+            gh release create "$TAG" firetv-browser.apk version.json --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES"
           fi

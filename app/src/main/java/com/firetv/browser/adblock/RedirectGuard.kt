@@ -5,17 +5,24 @@ import java.net.URI
 sealed class NavigationDecision {
     data object Allow : NavigationDecision()
     data class Block(val reason: String, val targetHost: String?) : NavigationDecision()
+    data class PromptConfirm(
+        val reason: String,
+        val targetUrl: String,
+        val targetHost: String?,
+        val currentHost: String?
+    ) : NavigationDecision()
 }
 
 /**
  * Multi-layer anti-redirect & popup guard for Fire TV video playback.
  *
- * Keeps the user on video pages by blocking:
- * - Non-HTTP(S) app hijack schemes (intent://, market://, tel:, etc.)
- * - Main-frame navigations to known ad / popunder / tracker domains
- * - Automatic script redirects (!hasUserGesture) to external sites
- * - Cross-site redirects & popups triggered while viewing or playing video pages
- * - Any external navigation on user-locked sites
+ * Keeps the user on video pages by:
+ * 1. Immediately blocking non-HTTP(S) schemes, known ad/popunder/cam-ad domains,
+ *    ad-redirect URL patterns, non-gesture script redirects, fullscreen redirects,
+ *    and any external jump on user-locked sites.
+ * 2. Intercepting unknown cross-site jumps from non-search-engine sites with a
+ *    TV-friendly confirmation bar (Stay / Permanently Block Domain / Lock Site / Proceed)
+ *    so ad scripts using rotating domains can NEVER hijack the browser away from a video.
  */
 object RedirectGuard {
 
@@ -34,13 +41,32 @@ object RedirectGuard {
         "bing.com", "yahoo.com", "zum.com", "nate.com"
     )
 
+    private val AD_REDIRECT_URL_PATTERNS = listOf(
+        "/afu.php",
+        "/popunder",
+        "/click.php",
+        "/adclick",
+        "zoneid=",
+        "aff_id=",
+        "click_id=",
+        "source=popunder",
+        "utm_medium=pop",
+        "utm_source=pop",
+        "stripchat",
+        "chaturbate",
+        "bongacams",
+        "livejasmin",
+        "camsoda",
+        "jerkmate",
+        "myavlive"
+    )
+
     fun extractHostPure(url: String?): String? {
         if (url.isNullOrBlank()) return null
         return try {
             val uri = URI(url.trim())
             uri.host?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
-            // Fallback regex for URLs with unescaped query characters
             val match = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://([^/?#:]+)").find(url.trim())
             match?.groupValues?.getOrNull(1)?.lowercase()?.removePrefix("www.")?.takeIf { it.isNotBlank() }
         }
@@ -60,7 +86,6 @@ object RedirectGuard {
     fun extractRootDomain(host: String?): String? {
         val clean = host?.trim()?.lowercase()?.removePrefix("www.")?.trimEnd('.') ?: return null
         if (clean.isEmpty()) return null
-        // IPv4 or localhost
         if (clean == "localhost" || clean.all { it.isDigit() || it == '.' }) {
             return clean
         }
@@ -85,6 +110,11 @@ object RedirectGuard {
         return SEARCH_ENGINE_ROOTS.contains(root)
     }
 
+    fun isSuspiciousAdRedirectUrl(url: String): Boolean {
+        val lower = url.lowercase()
+        return AD_REDIRECT_URL_PATTERNS.any { lower.contains(it) }
+    }
+
     fun evaluateMainFrameNavigation(
         targetUrl: String,
         currentUrl: String?,
@@ -99,20 +129,24 @@ object RedirectGuard {
     ): NavigationDecision {
         val scheme = extractScheme(targetUrl)
         val targetHost = extractHostPure(targetUrl)
+        val currentHost = extractHostPure(currentUrl)
 
         // 1. Always block non-HTTP(S) hijack schemes (intent://, market://, tel:, about:blank hijack, etc.)
         if (scheme != "http" && scheme != "https") {
             return NavigationDecision.Block("비정상/외부앱 이동 차단 ($scheme)", targetHost)
         }
 
-        // 2. Always block known ad / popunder / tracker domains even on main frame
-        if (isBlockedByAdEngine) {
-            return NavigationDecision.Block("광고 사이트 이동 차단", targetHost)
+        // 2. Allow explicit address-bar / bookmark / history navigation (unless it redirects to an ad host)
+        if (isWithinExplicitNavGracePeriod) {
+            if (isBlockedByAdEngine && !currentUrl.isNullOrBlank() && !isSameSite(currentUrl, targetUrl)) {
+                return NavigationDecision.Block("광고 사이트 이동 차단", targetHost)
+            }
+            return NavigationDecision.Allow
         }
 
-        // 3. Allow shortlinks / initial redirects right after user explicitly navigated via URL bar / bookmark
-        if (isWithinExplicitNavGracePeriod) {
-            return NavigationDecision.Allow
+        // 3. Always block known ad / popunder / cam-ad domains on page-triggered navigations
+        if (isBlockedByAdEngine) {
+            return NavigationDecision.Block("광고 사이트 이동 차단", targetHost)
         }
 
         // If there is no current page yet, allow navigation
@@ -120,7 +154,7 @@ object RedirectGuard {
             return NavigationDecision.Allow
         }
 
-        // 4. Same-site navigation (next episode, page links on same domain) is always allowed
+        // 4. Same-site navigation (next episode, video cards, pagination on same domain) is always allowed
         if (isSameSite(currentUrl, targetUrl)) {
             return NavigationDecision.Allow
         }
@@ -130,21 +164,19 @@ object RedirectGuard {
             return NavigationDecision.Allow
         }
 
-        // 5. Explicit per-site lock blocks ALL cross-site navigation
+        // 5. Suspicious popunder / cam-ad / affiliate redirect URL pattern -> instant block
+        if (isSuspiciousAdRedirectUrl(targetUrl)) {
+            return NavigationDecision.Block("광고/팝업 이동 차단", targetHost)
+        }
+
+        // 6. Explicit per-site lock blocks ALL cross-site navigation silently
         if (isCurrentSiteLocked) {
             return NavigationDecision.Block("현재 사이트 외부이동 잠금", targetHost)
         }
 
-        // 6. Fullscreen video playback: never leave the page
+        // 7. Fullscreen video playback: never leave the page
         if (isFullscreenVideo) {
             return NavigationDecision.Block("동영상 재생 중 외부 이동 차단", targetHost)
-        }
-
-        val onSearchEngine = isSearchEngineUrl(currentUrl)
-
-        // 7. Video page protection: block cross-site click-hijacks / ad redirects on video pages
-        if (isCurrentPageVideo && !onSearchEngine) {
-            return NavigationDecision.Block("동영상 페이지 외부 강제이동 차단", targetHost)
         }
 
         // 8. Script-driven automatic cross-site redirects (no user gesture)
@@ -152,20 +184,40 @@ object RedirectGuard {
             return NavigationDecision.Block("자동 스크립트 외부 이동 차단", targetHost)
         }
 
-        // 9. Server-side cross-site ad redirect chains (except legitimate search engine result hops)
-        if (isServerRedirect && !onSearchEngine) {
+        val onSearchEngine = isSearchEngineUrl(currentUrl)
+
+        // 9. Legitimate search engine result clicks (Google, Naver, Daum, etc.) proceed directly
+        if (onSearchEngine) {
+            return NavigationDecision.Allow
+        }
+
+        // 10. Server-side cross-site ad redirect bounce from a non-search site -> instant block
+        if (isServerRedirect) {
             return NavigationDecision.Block("외부 리다이렉트 차단", targetHost)
         }
 
-        return NavigationDecision.Allow
+        // 11. Any other cross-site jump from a video or regular site:
+        // Halt immediately and ask the user whether to stay, permanently block, lock site, or proceed!
+        val promptReason = if (isCurrentPageVideo) {
+            "동영상 페이지에서 외부 사이트로 이동 시도"
+        } else {
+            "외부 사이트로 이동 시도 감지"
+        }
+        return NavigationDecision.PromptConfirm(
+            reason = promptReason,
+            targetUrl = targetUrl,
+            targetHost = targetHost,
+            currentHost = currentHost
+        )
     }
 
     /**
      * Builds JS injected into pages to:
-     * 1. Trap window.open() popups (returning a benign stub so ad scripts think the popup succeeded)
-     * 2. Neutralize transparent full-screen cross-site <a> click-hijack overlays over video players
-     * 3. Prevent cross-site <a target="_blank"> hijacks on video/locked pages
-     * 4. Expose window.__fireTvHasVideo() (detects <video>, fullscreen, and large player <iframe>)
+     * 1. Trap window.open() popups (returning a benign stub so ad scripts stop hijacking clicks)
+     * 2. Block synthetic script-triggered detached/cross-site HTMLAnchorElement.prototype.click()
+     * 3. Neutralize transparent / click-hijack cross-site <a> overlays over video players
+     * 4. Prevent cross-site <a target="_blank"> hijacks on video/locked pages
+     * 5. Expose window.__fireTvHasVideo() (detects <video>, fullscreen, player containers, and large <iframe>)
      */
     fun buildProtectionJs(
         blockPopups: Boolean,
@@ -175,6 +227,11 @@ object RedirectGuard {
         val rootLiteral = pageRootDomain?.replace("'", "") ?: ""
         return """
             (function() {
+                if (location.pathname.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
+                    document.getElementById('challenge-form') ||
+                    document.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile')) {
+                    return;
+                }
                 var BLOCK_POPUPS = ${if (blockPopups) "true" else "false"};
                 var BLOCK_CROSS = ${if (blockCrossSiteLinks) "true" else "false"};
                 var PAGE_ROOT = '$rootLiteral';
@@ -194,8 +251,11 @@ object RedirectGuard {
 
                 function isCrossSiteUrl(urlStr) {
                     if (!urlStr || !PAGE_ROOT) return false;
+                    var trimmed = String(urlStr).trim();
+                    if (!trimmed || trimmed.charAt(0) === '#') return false;
+                    if (/^javascript:/i.test(trimmed)) return false;
                     try {
-                        var u = new URL(urlStr, window.location.href);
+                        var u = new URL(trimmed, window.location.href);
                         if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
                         return getRoot(u.hostname) !== PAGE_ROOT;
                     } catch (e) {
@@ -206,8 +266,7 @@ object RedirectGuard {
                 window.__fireTvHasVideo = function() {
                     try {
                         if (document.fullscreenElement || document.webkitFullscreenElement) return true;
-                        var vids = document.querySelectorAll('video');
-                        if (vids && vids.length > 0) return true;
+                        if (document.querySelector('video, .plyr, .video-js, .jwplayer, .dplayer, .artplayer-app')) return true;
                         var frames = document.querySelectorAll('iframe');
                         for (var i = 0; i < frames.length; i++) {
                             var f = frames[i];
@@ -220,7 +279,8 @@ object RedirectGuard {
                                 if (src.indexOf('doubleclick') === -1 &&
                                     src.indexOf('googlesyndication') === -1 &&
                                     src.indexOf('adfit') === -1 &&
-                                    src.indexOf('taboola') === -1) {
+                                    src.indexOf('taboola') === -1 &&
+                                    src.indexOf('cloudflare') === -1) {
                                     return true;
                                 }
                             }
@@ -238,27 +298,73 @@ object RedirectGuard {
                 if (!window.__fireTvRedirectGuardInstalled) {
                     window.__fireTvRedirectGuardInstalled = true;
 
-                    // 1. Safe window.open override
+                    // 1. Safe window.open override: navigate same-site URLs cleanly, block external/empty popups
                     var origOpen = window.open;
                     window.open = function(url, name, specs) {
                         var cfg = window.__fireTvGuardConfig || {};
+                        var urlStr = url ? String(url).trim() : '';
+                        if (urlStr && urlStr !== 'about:blank' && !/^javascript:/i.test(urlStr) && !isCrossSiteUrl(urlStr)) {
+                            window.location.assign(urlStr);
+                            return window;
+                        }
                         if (cfg.blockPopups) {
-                            var cross = !url || isCrossSiteUrl(String(url));
-                            if (cross || cfg.blockCross || window.__fireTvHasVideo()) {
-                                return {
-                                    closed: false,
-                                    close: function() { this.closed = true; },
-                                    focus: function() {},
-                                    blur: function() {},
-                                    postMessage: function() {},
-                                    location: { href: String(url || '') }
-                                };
+                            var locObj = {
+                                replace: function(v) { this.href = v; },
+                                assign: function(v) { this.href = v; }
+                            };
+                            try {
+                                Object.defineProperty(locObj, 'href', {
+                                    get: function() { return urlStr; },
+                                    set: function(v) {
+                                        var next = v ? String(v).trim() : '';
+                                        if (next && next !== 'about:blank' && !/^javascript:/i.test(next) && !isCrossSiteUrl(next)) {
+                                            window.location.assign(next);
+                                        }
+                                    }
+                                });
+                            } catch (e) {
+                                locObj.href = urlStr;
                             }
+                            var stub = {
+                                closed: false,
+                                close: function() { this.closed = true; },
+                                focus: function() {},
+                                blur: function() {},
+                                postMessage: function() {}
+                            };
+                            try {
+                                Object.defineProperty(stub, 'location', {
+                                    get: function() { return locObj; },
+                                    set: function(v) { locObj.href = v; }
+                                });
+                            } catch (e) {
+                                stub.location = locObj;
+                            }
+                            return stub;
                         }
                         return origOpen ? origOpen.apply(window, arguments) : null;
                     };
 
-                    // 2. Neutralize invisible full-screen cross-site clickjack <a> overlays
+                    // 2. Block synthetic script-created <a>.click() popunder tricks (common on streaming sites)
+                    try {
+                        var origAnchorClick = HTMLAnchorElement.prototype.click;
+                        HTMLAnchorElement.prototype.click = function() {
+                            var cfg = window.__fireTvGuardConfig || {};
+                            if (cfg.blockPopups) {
+                                var href = this.getAttribute && this.getAttribute('href');
+                                if (href && isCrossSiteUrl(href)) {
+                                    var detached = !this.isConnected;
+                                    var targetBlank = (this.getAttribute('target') || '').toLowerCase() === '_blank';
+                                    if (detached || targetBlank || cfg.blockCross || window.__fireTvHasVideo()) {
+                                        return;
+                                    }
+                                }
+                            }
+                            return origAnchorClick.apply(this, arguments);
+                        };
+                    } catch (e) {}
+
+                    // 3. Neutralize invisible / click-hijack cross-site <a> overlays
                     function cleanClickjackOverlays() {
                         var cfg = window.__fireTvGuardConfig || {};
                         if (!cfg.blockPopups) return;
@@ -277,9 +383,9 @@ object RedirectGuard {
                                     var areaRatio = (r.width * r.height) / Math.max(1, vw * vh);
                                     var txt = (a.innerText || '').trim();
                                     var z = parseInt(st.zIndex, 10) || 0;
-                                    if ((areaRatio >= 0.30 && txt.length === 0) ||
-                                        (z >= 9999 && areaRatio >= 0.15 && txt.length === 0) ||
-                                        (parseFloat(st.opacity) === 0 && areaRatio >= 0.10)) {
+                                    if ((areaRatio >= 0.20 && txt.length === 0) ||
+                                        (z >= 999 && areaRatio >= 0.10 && txt.length === 0) ||
+                                        (parseFloat(st.opacity) === 0 && areaRatio >= 0.05)) {
                                         a.style.setProperty('pointer-events', 'none', 'important');
                                         a.style.setProperty('display', 'none', 'important');
                                     }
@@ -288,7 +394,7 @@ object RedirectGuard {
                         } catch (e) {}
                     }
 
-                    // 3. Capture-phase click blocker for cross-site hijack links on video/locked pages
+                    // 4. Capture-phase click blocker for cross-site hijack links on locked/video pages
                     document.addEventListener('click', function(e) {
                         var cfg = window.__fireTvGuardConfig || {};
                         if (!cfg.blockPopups) return;
@@ -299,8 +405,7 @@ object RedirectGuard {
                         if (!el || el.tagName !== 'A') return;
                         var href = el.getAttribute('href');
                         if (!href) return;
-                        var cross = isCrossSiteUrl(href);
-                        if (!cross) return;
+                        if (!isCrossSiteUrl(href)) return;
                         var targetBlank = (el.getAttribute('target') || '').toLowerCase() === '_blank';
                         if (cfg.blockCross || (targetBlank && window.__fireTvHasVideo())) {
                             e.preventDefault();

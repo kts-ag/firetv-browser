@@ -55,6 +55,34 @@ class BookmarkStore(context: Context) {
         saveBookmarks(current)
     }
 
+    fun replaceBookmarks(items: List<BookmarkItem>) {
+        val cleaned = normalizeBookmarks(items)
+        if (cleaned.isNotEmpty()) {
+            saveBookmarks(cleaned)
+        }
+    }
+
+    fun mergeBookmarks(incoming: List<BookmarkItem>): List<BookmarkItem> {
+        val merged = normalizeBookmarks(getBookmarks() + incoming)
+        if (merged.isNotEmpty()) {
+            saveBookmarks(merged)
+        }
+        return merged
+    }
+
+    private fun normalizeBookmarks(items: List<BookmarkItem>): List<BookmarkItem> {
+        val seenUrls = LinkedHashSet<String>()
+        val out = mutableListOf<BookmarkItem>()
+        items.forEach { item ->
+            val url = item.url.trim()
+            if (url.isNotEmpty() && seenUrls.add(url)) {
+                val title = item.title.trim().ifEmpty { url }
+                out.add(BookmarkItem(title = title, url = url))
+            }
+        }
+        return out
+    }
+
     private fun saveBookmarks(list: List<BookmarkItem>) {
         val arr = JSONArray()
         list.forEach { item ->

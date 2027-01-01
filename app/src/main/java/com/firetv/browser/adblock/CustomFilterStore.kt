@@ -169,7 +169,7 @@ class CustomFilterStore(context: Context) {
         return result
     }
 
-    fun exportBackupData(): FilterBackupData {
+    fun exportBackupData(bookmarks: List<BookmarkItem>? = null): FilterBackupData {
         return FilterBackupData(
             version = FilterBackupData.CURRENT_VERSION,
             adBlockEnabled = isAdBlockEnabled(),
@@ -177,20 +177,26 @@ class CustomFilterStore(context: Context) {
             whitelistedSites = getWhitelistedSites(),
             customBlockedDomains = getCustomBlockedDomains(),
             redirectLockedSites = getRedirectLockedSites(),
-            selectorRules = loadSelectorMap().mapValues { it.value.toList() }
+            selectorRules = loadSelectorMap().mapValues { it.value.toList() },
+            bookmarks = bookmarks
         )
     }
 
-    fun exportToJson(): String {
-        return FilterBackupCodec.encode(exportBackupData())
+    fun exportToJson(bookmarks: List<BookmarkItem>? = null): String {
+        return FilterBackupCodec.encode(exportBackupData(bookmarks))
     }
 
-    fun importFromJson(rawJson: String, replaceExisting: Boolean): Result<FilterImportSummary> {
+    fun importFromJson(
+        rawJson: String,
+        replaceExisting: Boolean,
+        existingBookmarks: List<BookmarkItem>? = null,
+        onBookmarksApplied: ((List<BookmarkItem>) -> Unit)? = null
+    ): Result<FilterImportSummary> {
         val decoded = FilterBackupCodec.decode(rawJson).getOrElse { return Result.failure(it) }
         val finalData = if (replaceExisting) {
             decoded
         } else {
-            FilterBackupCodec.merge(exportBackupData(), decoded)
+            FilterBackupCodec.merge(exportBackupData(existingBookmarks), decoded)
         }
         prefs.edit()
             .putBoolean(KEY_ENABLED, finalData.adBlockEnabled)
@@ -200,6 +206,9 @@ class CustomFilterStore(context: Context) {
             .putStringSet(KEY_REDIRECT_LOCKED_SITES, finalData.redirectLockedSites)
             .apply()
         saveSelectorMap(finalData.selectorRules)
+        if (decoded.bookmarks != null && finalData.bookmarks != null) {
+            onBookmarksApplied?.invoke(finalData.bookmarks)
+        }
         return Result.success(FilterBackupCodec.summarize(decoded))
     }
 
@@ -226,6 +235,11 @@ class CustomFilterStore(context: Context) {
 
         return """
             (function() {
+                if (location.pathname.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
+                    document.getElementById('challenge-form') ||
+                    document.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile')) {
+                    return;
+                }
                 var css = $escapedCss;
                 function applyStyle() {
                     var head = document.head || document.documentElement;

@@ -15,6 +15,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -46,6 +47,8 @@ import com.firetv.browser.ime.KoreanKeyboardOverlay
 import com.firetv.browser.ime.WebInputHelper
 import com.firetv.browser.ime.WebInputInfo
 import com.firetv.browser.ui.CursorOverlayView
+import com.firetv.browser.update.AppUpdater
+import com.firetv.browser.update.UpdateReleaseInfo
 import com.firetv.browser.vpn.LocalProxyRelay
 import com.firetv.browser.vpn.ProxyProtocol
 import com.firetv.browser.vpn.ProxyServerProfile
@@ -87,6 +90,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnVpnManager: Button
     private lateinit var btnDesktopToggle: Button
     private lateinit var btnBookmarkAdd: Button
+    private lateinit var btnCheckUpdate: Button
 
     private lateinit var pickerHud: LinearLayout
     private lateinit var pickerInfoText: TextView
@@ -101,10 +105,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPickerConfirmCancel: Button
 
     private lateinit var homePanel: LinearLayout
+    private lateinit var homeSubtitleText: TextView
     private lateinit var homeSearchInput: EditText
     private lateinit var btnHomeSearchGo: Button
     private lateinit var bookmarksContainer: LinearLayout
     private lateinit var btnHomeVpn: Button
+    private lateinit var btnHomeUpdate: Button
+    private lateinit var btnHomeBackup: Button
     private lateinit var btnHomeResumeWeb: Button
 
     private lateinit var filterPanel: LinearLayout
@@ -145,6 +152,27 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnVpnBulkImport: Button
     private lateinit var vpnServersContainer: LinearLayout
 
+    private lateinit var updatePanel: LinearLayout
+    private lateinit var btnCloseUpdatePanel: Button
+    private lateinit var updateCurrentVersionText: TextView
+    private lateinit var updateStatusText: TextView
+    private lateinit var updateNotesText: TextView
+    private lateinit var updateProgressBar: ProgressBar
+    private lateinit var btnUpdateCheckNow: Button
+    private lateinit var btnUpdateDownloadInstall: Button
+    private lateinit var btnUpdateOpenGithub: Button
+    private lateinit var updateTokenInput: EditText
+    private lateinit var btnUpdateSaveToken: Button
+
+    private lateinit var redirectConfirmBar: LinearLayout
+    private lateinit var redirectConfirmTitleText: TextView
+    private lateinit var redirectConfirmMessageText: TextView
+    private lateinit var redirectConfirmUrlText: TextView
+    private lateinit var btnRedirectStay: Button
+    private lateinit var btnRedirectBlockDomain: Button
+    private lateinit var btnRedirectLockSite: Button
+    private lateinit var btnRedirectProceed: Button
+
     private lateinit var koreanKeyboardOverlay: KoreanKeyboardOverlay
 
     private lateinit var filterStore: CustomFilterStore
@@ -152,13 +180,17 @@ class MainActivity : AppCompatActivity() {
     private lateinit var bookmarkStore: BookmarkStore
     private lateinit var proxyStore: ProxyServerStore
     private lateinit var proxyRelay: LocalProxyRelay
+    private lateinit var appUpdater: AppUpdater
 
     private var selectedProxyProtocol = ProxyProtocol.SOCKS5
     private var activeVpnProfile: ProxyServerProfile? = null
+    private var latestReleaseInfo: UpdateReleaseInfo? = null
+    private var isUpdateBusy = false
 
     private var scrollMode = false
     private var pickerActive = false
     private var pickedInfo: PickedElementInfo? = null
+    private var pendingRedirectPrompt: NavigationDecision.PromptConfirm? = null
     private var hasLoadedAnyPage = false
     private var customFullscreenView: View? = null
     private var customFullscreenCallback: WebChromeClient.CustomViewCallback? = null
@@ -197,8 +229,8 @@ class MainActivity : AppCompatActivity() {
     private var pendingWebInputCheckRunnable: Runnable? = null
     private var videoCheckRunnable: Runnable? = null
 
-    private val desktopUserAgent =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    private lateinit var desktopUserAgent: String
+    private lateinit var mobileUserAgent: String
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -209,8 +241,11 @@ class MainActivity : AppCompatActivity() {
         bookmarkStore = BookmarkStore(this)
         proxyStore = ProxyServerStore(this)
         proxyRelay = LocalProxyRelay()
+        appUpdater = AppUpdater(this)
 
         bindViews()
+        homeSubtitleText.text =
+            "v${BuildConfig.VERSION_NAME} · 리모컨 전용 브라우저 · 광고 차단·한글 키보드·수동 업데이트 지원"
         setupWebView()
         setupListeners()
         renderBookmarks()
@@ -221,6 +256,11 @@ class MainActivity : AppCompatActivity() {
         homePanel.post {
             ensureActiveOverlayHasFocus()
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        runCatching { CookieManager.getInstance().flush() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -248,6 +288,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacksAndMessages(null)
+        runCatching { CookieManager.getInstance().flush() }
         proxyRelay.stop()
         if (WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)) {
             runCatching {
@@ -281,6 +322,7 @@ class MainActivity : AppCompatActivity() {
         btnVpnManager = findViewById(R.id.btnVpnManager)
         btnDesktopToggle = findViewById(R.id.btnDesktopToggle)
         btnBookmarkAdd = findViewById(R.id.btnBookmarkAdd)
+        btnCheckUpdate = findViewById(R.id.btnCheckUpdate)
 
         pickerHud = findViewById(R.id.pickerHud)
         pickerInfoText = findViewById(R.id.pickerInfoText)
@@ -295,10 +337,13 @@ class MainActivity : AppCompatActivity() {
         btnPickerConfirmCancel = findViewById(R.id.btnPickerConfirmCancel)
 
         homePanel = findViewById(R.id.homePanel)
+        homeSubtitleText = findViewById(R.id.homeSubtitleText)
         homeSearchInput = findViewById(R.id.homeSearchInput)
         btnHomeSearchGo = findViewById(R.id.btnHomeSearchGo)
         bookmarksContainer = findViewById(R.id.bookmarksContainer)
         btnHomeVpn = findViewById(R.id.btnHomeVpn)
+        btnHomeUpdate = findViewById(R.id.btnHomeUpdate)
+        btnHomeBackup = findViewById(R.id.btnHomeBackup)
         btnHomeResumeWeb = findViewById(R.id.btnHomeResumeWeb)
 
         filterPanel = findViewById(R.id.filterPanel)
@@ -339,12 +384,45 @@ class MainActivity : AppCompatActivity() {
         btnVpnBulkImport = findViewById(R.id.btnVpnBulkImport)
         vpnServersContainer = findViewById(R.id.vpnServersContainer)
 
+        updatePanel = findViewById(R.id.updatePanel)
+        btnCloseUpdatePanel = findViewById(R.id.btnCloseUpdatePanel)
+        updateCurrentVersionText = findViewById(R.id.updateCurrentVersionText)
+        updateStatusText = findViewById(R.id.updateStatusText)
+        updateNotesText = findViewById(R.id.updateNotesText)
+        updateProgressBar = findViewById(R.id.updateProgressBar)
+        btnUpdateCheckNow = findViewById(R.id.btnUpdateCheckNow)
+        btnUpdateDownloadInstall = findViewById(R.id.btnUpdateDownloadInstall)
+        btnUpdateOpenGithub = findViewById(R.id.btnUpdateOpenGithub)
+        updateTokenInput = findViewById(R.id.updateTokenInput)
+        btnUpdateSaveToken = findViewById(R.id.btnUpdateSaveToken)
+
+        redirectConfirmBar = findViewById(R.id.redirectConfirmBar)
+        redirectConfirmTitleText = findViewById(R.id.redirectConfirmTitleText)
+        redirectConfirmMessageText = findViewById(R.id.redirectConfirmMessageText)
+        redirectConfirmUrlText = findViewById(R.id.redirectConfirmUrlText)
+        btnRedirectStay = findViewById(R.id.btnRedirectStay)
+        btnRedirectBlockDomain = findViewById(R.id.btnRedirectBlockDomain)
+        btnRedirectLockSite = findViewById(R.id.btnRedirectLockSite)
+        btnRedirectProceed = findViewById(R.id.btnRedirectProceed)
+
         koreanKeyboardOverlay = findViewById(R.id.koreanKeyboardOverlay)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
         disableWebViewFocus()
+        val defaultUa = runCatching { WebSettings.getDefaultUserAgent(this) }
+            .getOrNull()
+            ?.takeIf { it.isNotBlank() }
+            ?: webView.settings.userAgentString
+        mobileUserAgent = UserAgentHelper.buildMobileUserAgent(defaultUa)
+        desktopUserAgent = UserAgentHelper.buildDesktopUserAgent(defaultUa)
+
+        CookieManager.getInstance().apply {
+            setAcceptCookie(true)
+            setAcceptThirdPartyCookies(webView, true)
+        }
+
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -357,9 +435,7 @@ class MainActivity : AppCompatActivity() {
             javaScriptCanOpenWindowsAutomatically = false
             setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-            if (filterStore.isDesktopMode()) {
-                userAgentString = desktopUserAgent
-            }
+            userAgentString = if (filterStore.isDesktopMode()) desktopUserAgent else mobileUserAgent
         }
 
         webView.webViewClient = object : WebViewClient() {
@@ -390,6 +466,10 @@ class MainActivity : AppCompatActivity() {
                         updateModeBadge()
                         val hostLabel = decision.targetHost ?: "외부 사이트"
                         showVideoOsd("🛡️ ${decision.reason}: $hostLabel")
+                        true
+                    }
+                    is NavigationDecision.PromptConfirm -> {
+                        showRedirectConfirm(decision)
                         true
                     }
                 }
@@ -454,6 +534,19 @@ class MainActivity : AppCompatActivity() {
                 isUserGesture: Boolean,
                 resultMsg: Message?
             ): Boolean {
+                val currentUrl = view?.url ?: cachedCurrentUrl
+                val guardEnabled = filterStore.isRedirectGuardEnabled()
+                val siteLocked = filterStore.isSiteRedirectLocked(currentUrl)
+
+                if (!isUserGesture) {
+                    if (guardEnabled || siteLocked || currentPageHasVideo || customFullscreenView != null) {
+                        adBlockEngine.recordBlocked()
+                        updateModeBadge()
+                        showVideoOsd("🛡️ 광고 팝업/새창 이동 차단됨")
+                    }
+                    return false
+                }
+
                 val hit = view?.hitTestResult
                 val hitUrl = if (
                     hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
@@ -463,12 +556,14 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     null
                 }
-                val currentUrl = view?.url ?: cachedCurrentUrl
-                val guardEnabled = filterStore.isRedirectGuardEnabled()
-                val siteLocked = filterStore.isSiteRedirectLocked(currentUrl)
 
-                // Pure JS window.open() popup or non-user-gesture new window -> block and stay on video page
-                if (!isUserGesture || hitUrl.isNullOrBlank()) {
+                if (!hitUrl.isNullOrBlank()) {
+                    handleNewWindowTargetUrl(hitUrl, isUserGesture = true)
+                    return false
+                }
+
+                val transport = resultMsg?.obj as? WebView.WebViewTransport
+                if (transport == null) {
                     if (guardEnabled || siteLocked || currentPageHasVideo || customFullscreenView != null) {
                         adBlockEngine.recordBlocked()
                         updateModeBadge()
@@ -477,31 +572,63 @@ class MainActivity : AppCompatActivity() {
                     return false
                 }
 
-                val decision = RedirectGuard.evaluateMainFrameNavigation(
-                    targetUrl = hitUrl,
-                    currentUrl = currentUrl,
-                    isRedirectGuardEnabled = guardEnabled,
-                    isCurrentSiteLocked = siteLocked,
-                    isCurrentPageVideo = currentPageHasVideo,
-                    isFullscreenVideo = customFullscreenView != null,
-                    hasUserGesture = isUserGesture,
-                    isServerRedirect = false,
-                    isWithinExplicitNavGracePeriod = false,
-                    isBlockedByAdEngine = adBlockEngine.shouldBlock(hitUrl, currentUrl)
-                )
-                return when (decision) {
-                    is NavigationDecision.Block -> {
-                        adBlockEngine.recordBlocked()
-                        updateModeBadge()
-                        showVideoOsd("🛡️ 새창 외부 이동 차단: ${decision.targetHost ?: "외부"}")
-                        false
-                    }
-                    NavigationDecision.Allow -> {
-                        lastExplicitNavigationTimeMs = System.currentTimeMillis()
-                        view?.loadUrl(hitUrl)
-                        false
+                // Inspect target URL via a short-lived transport WebView so nested
+                // <a target="_blank"><div><img/></div></a> or form/JS same-site opens work
+                // while cross-site ad popups are still evaluated by RedirectGuard.
+                val tempWebView = WebView(this@MainActivity).apply {
+                    isFocusable = false
+                    isFocusableInTouchMode = false
+                    settings.javaScriptEnabled = false
+                }
+                var handled = false
+                val cleanupRunnable = Runnable {
+                    if (!handled) {
+                        handled = true
+                        runCatching {
+                            tempWebView.stopLoading()
+                            tempWebView.destroy()
+                        }
+                        if (guardEnabled || siteLocked || currentPageHasVideo || customFullscreenView != null) {
+                            adBlockEngine.recordBlocked()
+                            updateModeBadge()
+                            showVideoOsd("🛡️ 광고 팝업/새창 이동 차단됨")
+                        }
                     }
                 }
+                fun consumeTargetUrl(candidateUrl: String?): Boolean {
+                    val url = candidateUrl?.trim().orEmpty()
+                    if (url.isEmpty() || url.equals("about:blank", ignoreCase = true)) {
+                        return false
+                    }
+                    if (!handled) {
+                        handled = true
+                        mainHandler.removeCallbacks(cleanupRunnable)
+                        tempWebView.stopLoading()
+                        mainHandler.post {
+                            runCatching { tempWebView.destroy() }
+                        }
+                        handleNewWindowTargetUrl(url, isUserGesture = true)
+                    }
+                    return true
+                }
+
+                tempWebView.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        v: WebView?,
+                        request: WebResourceRequest?
+                    ): Boolean {
+                        return consumeTargetUrl(request?.url?.toString())
+                    }
+
+                    override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                        consumeTargetUrl(url)
+                    }
+                }
+
+                mainHandler.postDelayed(cleanupRunnable, 2000L)
+                transport.webView = tempWebView
+                resultMsg.sendToTarget()
+                return true
             }
 
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
@@ -531,6 +658,36 @@ class MainActivity : AppCompatActivity() {
 
             override fun onHideCustomView() {
                 hideCustomFullscreenView()
+            }
+        }
+    }
+
+    private fun handleNewWindowTargetUrl(targetUrl: String, isUserGesture: Boolean) {
+        val currentUrl = webView.url ?: cachedCurrentUrl
+        val decision = RedirectGuard.evaluateMainFrameNavigation(
+            targetUrl = targetUrl,
+            currentUrl = currentUrl,
+            isRedirectGuardEnabled = filterStore.isRedirectGuardEnabled(),
+            isCurrentSiteLocked = filterStore.isSiteRedirectLocked(currentUrl),
+            isCurrentPageVideo = currentPageHasVideo,
+            isFullscreenVideo = customFullscreenView != null,
+            hasUserGesture = isUserGesture,
+            isServerRedirect = false,
+            isWithinExplicitNavGracePeriod = false,
+            isBlockedByAdEngine = adBlockEngine.shouldBlock(targetUrl, currentUrl)
+        )
+        when (decision) {
+            is NavigationDecision.Block -> {
+                adBlockEngine.recordBlocked()
+                updateModeBadge()
+                showVideoOsd("🛡️ 새창 외부 이동 차단: ${decision.targetHost ?: "외부"}")
+            }
+            is NavigationDecision.PromptConfirm -> {
+                showRedirectConfirm(decision)
+            }
+            NavigationDecision.Allow -> {
+                lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                webView.loadUrl(targetUrl)
             }
         }
     }
@@ -652,7 +809,7 @@ class MainActivity : AppCompatActivity() {
         btnDesktopToggle.setOnClickListener {
             val next = !filterStore.isDesktopMode()
             filterStore.setDesktopMode(next)
-            webView.settings.userAgentString = if (next) desktopUserAgent else null
+            webView.settings.userAgentString = if (next) desktopUserAgent else mobileUserAgent
             updateUiStates()
             webView.reload()
             closeToolbar()
@@ -666,6 +823,10 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "즐겨찾기에 추가되었습니다.", Toast.LENGTH_SHORT).show()
             }
             closeToolbar()
+        }
+        btnCheckUpdate.setOnClickListener {
+            closeToolbar()
+            openUpdatePanel(autoCheck = true)
         }
 
         // Home Panel
@@ -685,9 +846,86 @@ class MainActivity : AppCompatActivity() {
         btnHomeVpn.setOnClickListener {
             openVpnPanel()
         }
+        btnHomeUpdate.setOnClickListener {
+            openUpdatePanel(autoCheck = true)
+        }
+        btnHomeBackup.setOnClickListener {
+            openFilterPanel(expandBackup = true)
+        }
         btnHomeResumeWeb.setOnClickListener {
             homePanel.visibility = View.GONE
             updateUiStates()
+        }
+
+        // In-App Manual Update Panel
+        btnCloseUpdatePanel.setOnClickListener {
+            updatePanel.visibility = View.GONE
+            hideKeyboard()
+            updateUiStates()
+        }
+        btnUpdateCheckNow.setOnClickListener {
+            checkForUpdatesNow()
+        }
+        btnUpdateDownloadInstall.setOnClickListener {
+            downloadAndInstallLatestUpdate()
+        }
+        btnUpdateOpenGithub.setOnClickListener {
+            val url = latestReleaseInfo?.releaseUrl ?: appUpdater.getReleasePageUrl()
+            updatePanel.visibility = View.GONE
+            hideKeyboard()
+            navigateToInput(url)
+        }
+        btnUpdateSaveToken.setOnClickListener {
+            val token = updateTokenInput.text.toString().trim()
+            appUpdater.setGithubToken(token)
+            hideKeyboard()
+            Toast.makeText(
+                this,
+                if (token.isEmpty()) "저장된 GitHub 토큰이 삭제되었습니다." else "GitHub 토큰이 저장되었습니다.",
+                Toast.LENGTH_SHORT
+            ).show()
+            checkForUpdatesNow()
+        }
+
+        // External Site Redirect Confirm Bar
+        btnRedirectStay.setOnClickListener {
+            hideRedirectConfirm()
+        }
+        btnRedirectBlockDomain.setOnClickListener {
+            val prompt = pendingRedirectPrompt
+            hideRedirectConfirm()
+            val rawHost = prompt?.targetHost
+            val domain = RedirectGuard.extractRootDomain(rawHost) ?: rawHost
+            if (!domain.isNullOrBlank()) {
+                filterStore.addCustomBlockedDomain(domain)
+                adBlockEngine.recordBlocked()
+                updateModeBadge()
+                showVideoOsd("🛡️ $domain 영구 차단 등록됨")
+                Toast.makeText(this, "$domain 도메인을 영구 차단했습니다.", Toast.LENGTH_SHORT).show()
+            }
+        }
+        btnRedirectLockSite.setOnClickListener {
+            val prompt = pendingRedirectPrompt
+            hideRedirectConfirm()
+            val host = prompt?.currentHost ?: AdBlockEngine.extractHost(webView.url)
+            if (!host.isNullOrBlank()) {
+                val root = RedirectGuard.extractRootDomain(host) ?: host
+                if (!filterStore.isSiteRedirectLocked(host)) {
+                    filterStore.toggleRedirectLockedSite(host)
+                }
+                injectRedirectProtection(webView.url)
+                updateUiStates()
+                showVideoOsd("🔒 $root 외부이동 완전잠금 적용됨")
+                Toast.makeText(this, "$root 에서 외부 사이트 이동을 모두 차단합니다.", Toast.LENGTH_SHORT).show()
+            }
+        }
+        btnRedirectProceed.setOnClickListener {
+            val targetUrl = pendingRedirectPrompt?.targetUrl
+            hideRedirectConfirm()
+            if (!targetUrl.isNullOrBlank()) {
+                lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                webView.loadUrl(targetUrl)
+            }
         }
 
         // Element Picker
@@ -695,6 +933,7 @@ class MainActivity : AppCompatActivity() {
         btnPickerConfirmCancel.setOnClickListener {
             pickerConfirmBar.visibility = View.GONE
             pickedInfo = null
+            updateUiStates()
         }
         btnBlockSpecific.setOnClickListener {
             val info = pickedInfo ?: return@setOnClickListener
@@ -794,9 +1033,7 @@ class MainActivity : AppCompatActivity() {
             val show = filterBackupContainer.visibility != View.VISIBLE
             filterBackupContainer.visibility = if (show) View.VISIBLE else View.GONE
             if (show) {
-                if (filterBackupJsonInput.text.isNullOrBlank()) {
-                    filterBackupJsonInput.setText(filterStore.exportToJson())
-                }
+                filterBackupJsonInput.setText(filterStore.exportToJson(bookmarkStore.getBookmarks()))
                 focusViewForTv(btnFilterExportFile)
             }
         }
@@ -979,6 +1216,13 @@ class MainActivity : AppCompatActivity() {
             defaultMode = KeyboardMode.KOREAN,
             submitLabel = "적용 ↵"
         )
+        bindKoreanKeyboardToEditText(
+            editText = updateTokenInput,
+            title = "GitHub 비공개 저장소 토큰",
+            defaultMode = KeyboardMode.ENGLISH,
+            isPassword = true,
+            submitLabel = "확인 ↵"
+        )
     }
 
     private fun bindKoreanKeyboardToEditText(
@@ -1097,7 +1341,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         pendingWebInputCheckRunnable = runnable
-        mainHandler.postDelayed(runnable, 160L)
+        mainHandler.postDelayed(runnable, 240L)
     }
 
     private fun openKoreanKeyboardForCurrentPage() {
@@ -1205,6 +1449,8 @@ class MainActivity : AppCompatActivity() {
         toolbarPanel.visibility = View.GONE
         filterPanel.visibility = View.GONE
         vpnPanel.visibility = View.GONE
+        updatePanel.visibility = View.GONE
+        redirectConfirmBar.visibility = View.GONE
         webView.loadUrl(targetUrl)
         updateUiStates()
     }
@@ -1231,6 +1477,8 @@ class MainActivity : AppCompatActivity() {
         toolbarPanel.visibility = View.GONE
         filterPanel.visibility = View.GONE
         vpnPanel.visibility = View.GONE
+        updatePanel.visibility = View.GONE
+        redirectConfirmBar.visibility = View.GONE
         stopElementPicker()
         renderBookmarks()
         btnHomeResumeWeb.visibility = if (hasLoadedAnyPage) View.VISIBLE else View.GONE
@@ -1239,11 +1487,15 @@ class MainActivity : AppCompatActivity() {
         focusViewForTv(homeSearchInput)
     }
 
-    private fun openFilterPanel() {
+    private fun openFilterPanel(expandBackup: Boolean = false) {
         renderFilterPanel()
+        if (expandBackup) {
+            filterBackupContainer.visibility = View.VISIBLE
+            filterBackupJsonInput.setText(filterStore.exportToJson(bookmarkStore.getBookmarks()))
+        }
         filterPanel.visibility = View.VISIBLE
         updateUiStates()
-        focusViewForTv(btnToggleAdBlock)
+        focusViewForTv(if (expandBackup) btnFilterExportFile else btnToggleAdBlock)
     }
 
     private fun openVpnPanel() {
@@ -1257,6 +1509,131 @@ class MainActivity : AppCompatActivity() {
         vpnPanel.visibility = View.VISIBLE
         updateUiStates()
         focusViewForTv(btnCloseVpnPanel)
+    }
+
+    private fun openUpdatePanel(autoCheck: Boolean) {
+        updateCurrentVersionText.text =
+            "현재 설치된 버전: v${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE}) · GitHub: ${AppUpdater.DEFAULT_REPO}"
+        if (updateTokenInput.text.isNullOrBlank()) {
+            updateTokenInput.setText(appUpdater.getGithubToken())
+        }
+        updatePanel.visibility = View.VISIBLE
+        updateUiStates()
+        focusViewForTv(btnUpdateCheckNow)
+        if (autoCheck && !isUpdateBusy) {
+            checkForUpdatesNow()
+        }
+    }
+
+    private fun checkForUpdatesNow() {
+        if (isUpdateBusy) return
+        isUpdateBusy = true
+        btnUpdateCheckNow.isEnabled = false
+        btnUpdateDownloadInstall.isEnabled = false
+        updateProgressBar.visibility = View.VISIBLE
+        updateProgressBar.isIndeterminate = true
+        updateStatusText.text = "GitHub 최신 릴리스 확인 중..."
+        updateNotesText.visibility = View.GONE
+
+        Thread {
+            val result = appUpdater.checkForUpdate()
+            runOnUiThread {
+                isUpdateBusy = false
+                btnUpdateCheckNow.isEnabled = true
+                updateProgressBar.isIndeterminate = false
+                updateProgressBar.visibility = View.GONE
+
+                result.fold(
+                    onSuccess = { info ->
+                        latestReleaseInfo = info
+                        val isNewer = AppUpdater.isNewerVersion(
+                            BuildConfig.VERSION_CODE,
+                            BuildConfig.VERSION_NAME,
+                            info
+                        )
+                        val commitPart = if (info.commit.isNotBlank()) " (${info.commit})" else ""
+                        val buildPart = if (info.versionCode > 0) " · build ${info.versionCode}" else ""
+                        updateStatusText.text = if (isNewer) {
+                            "새 버전 발견: v${info.versionName}$commitPart$buildPart — 아래 버튼으로 바로 업데이트할 수 있습니다."
+                        } else {
+                            "현재 최신 버전입니다 (GitHub 최신: v${info.versionName}$commitPart$buildPart). 필요 시 다시 설치할 수 있습니다."
+                        }
+                        if (info.notes.isNotBlank()) {
+                            updateNotesText.text = "변경 내용: ${info.notes}"
+                            updateNotesText.visibility = View.VISIBLE
+                        }
+                        btnUpdateDownloadInstall.isEnabled = true
+                        btnUpdateDownloadInstall.text =
+                            if (isNewer) "v${info.versionName} 다운로드 및 설치" else "최신 APK 다시 설치"
+                        if (isNewer) {
+                            focusViewForTv(btnUpdateDownloadInstall)
+                        }
+                    },
+                    onFailure = { err ->
+                        latestReleaseInfo = null
+                        btnUpdateDownloadInstall.isEnabled = false
+                        updateStatusText.text = "업데이트 확인 실패: ${err.message ?: "네트워크 오류"}"
+                    }
+                )
+            }
+        }.start()
+    }
+
+    private fun downloadAndInstallLatestUpdate() {
+        val info = latestReleaseInfo
+        if (info == null) {
+            Toast.makeText(this, "먼저 [지금 업데이트 확인]을 실행해 주세요.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isUpdateBusy) return
+        isUpdateBusy = true
+        btnUpdateCheckNow.isEnabled = false
+        btnUpdateDownloadInstall.isEnabled = false
+        updateProgressBar.visibility = View.VISIBLE
+        updateProgressBar.isIndeterminate = false
+        updateProgressBar.progress = 0
+        updateStatusText.text = "v${info.versionName} APK 다운로드 시작 중..."
+
+        Thread {
+            val dlRes = appUpdater.downloadApk(info) { pct, downloaded, total ->
+                runOnUiThread {
+                    val mbDone = String.format("%.1f", downloaded / (1024.0 * 1024.0))
+                    if (pct >= 0 && total > 0L) {
+                        val mbTotal = String.format("%.1f", total / (1024.0 * 1024.0))
+                        updateProgressBar.isIndeterminate = false
+                        updateProgressBar.progress = pct
+                        updateStatusText.text = "APK 다운로드 중... ${pct}% (${mbDone}MB / ${mbTotal}MB)"
+                    } else {
+                        updateProgressBar.isIndeterminate = true
+                        updateStatusText.text = "APK 다운로드 중... ${mbDone}MB"
+                    }
+                }
+            }
+            runOnUiThread {
+                isUpdateBusy = false
+                btnUpdateCheckNow.isEnabled = true
+                btnUpdateDownloadInstall.isEnabled = true
+                updateProgressBar.isIndeterminate = false
+
+                dlRes.fold(
+                    onSuccess = { apkFile ->
+                        updateProgressBar.progress = 100
+                        updateStatusText.text = "다운로드 완료! 설치 화면을 여는 중..."
+                        appUpdater.launchApkInstaller(apkFile).onFailure { err ->
+                            val msg = err.message ?: "APK 설치 화면을 열지 못했습니다."
+                            updateStatusText.text = msg
+                            Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    onFailure = { err ->
+                        updateProgressBar.visibility = View.GONE
+                        val msg = err.message ?: "APK 다운로드에 실패했습니다."
+                        updateStatusText.text = "다운로드 실패: $msg"
+                        Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        }.start()
     }
 
     private fun renderVpnPanel() {
@@ -1648,10 +2025,34 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun showRedirectConfirm(prompt: NavigationDecision.PromptConfirm) {
+        if (redirectConfirmBar.visibility == View.VISIBLE) return
+        pendingRedirectPrompt = prompt
+        val currentRoot = RedirectGuard.extractRootDomain(prompt.currentHost) ?: prompt.currentHost ?: "현재 사이트"
+        val targetRoot = RedirectGuard.extractRootDomain(prompt.targetHost) ?: prompt.targetHost ?: "외부 사이트"
+        redirectConfirmTitleText.text = "🛡️ ${prompt.reason}"
+        redirectConfirmMessageText.text =
+            "현재($currentRoot)에서 외부 사이트($targetRoot)로 이동하려고 합니다. 현재 페이지에 머무르시겠습니까?"
+        redirectConfirmUrlText.text = prompt.targetUrl
+        btnRedirectBlockDomain.text = "$targetRoot 영구 차단"
+        btnRedirectLockSite.text = "$currentRoot 완전잠금"
+        redirectConfirmBar.visibility = View.VISIBLE
+        updateUiStates()
+        focusViewForTv(btnRedirectStay)
+    }
+
+    private fun hideRedirectConfirm() {
+        pendingRedirectPrompt = null
+        redirectConfirmBar.visibility = View.GONE
+        updateUiStates()
+    }
+
     private fun activeOverlayContainer(): ViewGroup? {
         return when {
             koreanKeyboardOverlay.isOpen() -> koreanKeyboardOverlay
+            redirectConfirmBar.visibility == View.VISIBLE -> redirectConfirmBar
             pickerConfirmBar.visibility == View.VISIBLE -> pickerConfirmBar
+            updatePanel.visibility == View.VISIBLE -> updatePanel
             vpnPanel.visibility == View.VISIBLE -> vpnPanel
             filterPanel.visibility == View.VISIBLE -> filterPanel
             toolbarPanel.visibility == View.VISIBLE -> toolbarPanel
@@ -1669,6 +2070,8 @@ class MainActivity : AppCompatActivity() {
             pickerConfirmBar,
             filterPanel,
             vpnPanel,
+            updatePanel,
+            redirectConfirmBar,
             koreanKeyboardOverlay
         )
         panels.forEach { panel ->
@@ -1700,7 +2103,9 @@ class MainActivity : AppCompatActivity() {
         if (isDescendantOf(currentFocus, active)) return true
         return when (active) {
             koreanKeyboardOverlay -> koreanKeyboardOverlay.focusDefaultKey()
+            redirectConfirmBar -> focusViewForTv(btnRedirectStay)
             pickerConfirmBar -> focusViewForTv(btnBlockBroad)
+            updatePanel -> focusViewForTv(btnUpdateCheckNow) || focusViewForTv(btnCloseUpdatePanel)
             vpnPanel -> focusViewForTv(btnCloseVpnPanel)
             filterPanel -> focusViewForTv(btnToggleAdBlock)
             toolbarPanel -> focusViewForTv(urlInput) || focusViewForTv(btnBack)
@@ -1714,7 +2119,9 @@ class MainActivity : AppCompatActivity() {
             toolbarPanel.visibility == View.VISIBLE ||
             filterPanel.visibility == View.VISIBLE ||
             vpnPanel.visibility == View.VISIBLE ||
+            updatePanel.visibility == View.VISIBLE ||
             pickerConfirmBar.visibility == View.VISIBLE ||
+            redirectConfirmBar.visibility == View.VISIBLE ||
             koreanKeyboardOverlay.isOpen()
 
         updateOverlayFocusability()
@@ -1752,7 +2159,9 @@ class MainActivity : AppCompatActivity() {
             toolbarPanel.visibility == View.VISIBLE ||
             filterPanel.visibility == View.VISIBLE ||
             vpnPanel.visibility == View.VISIBLE ||
+            updatePanel.visibility == View.VISIBLE ||
             pickerConfirmBar.visibility == View.VISIBLE ||
+            redirectConfirmBar.visibility == View.VISIBLE ||
             koreanKeyboardOverlay.isOpen()
     }
 
@@ -1797,6 +2206,12 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_MENU && action == KeyEvent.ACTION_DOWN) {
             if (pickerActive) {
                 stopElementPicker()
+                return true
+            }
+            if (updatePanel.visibility == View.VISIBLE) {
+                updatePanel.visibility = View.GONE
+                hideKeyboard()
+                updateUiStates()
                 return true
             }
             if (filterPanel.visibility == View.VISIBLE) {
@@ -1859,13 +2274,24 @@ class MainActivity : AppCompatActivity() {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             if (action == KeyEvent.ACTION_UP) {
                 when {
+                    redirectConfirmBar.visibility == View.VISIBLE -> {
+                        hideRedirectConfirm()
+                        return true
+                    }
                     pickerConfirmBar.visibility == View.VISIBLE -> {
                         pickerConfirmBar.visibility = View.GONE
                         pickedInfo = null
+                        updateUiStates()
                         return true
                     }
                     pickerActive -> {
                         stopElementPicker()
+                        return true
+                    }
+                    updatePanel.visibility == View.VISIBLE -> {
+                        updatePanel.visibility = View.GONE
+                        hideKeyboard()
+                        updateUiStates()
                         return true
                     }
                     filterPanel.visibility == View.VISIBLE -> {
@@ -2137,7 +2563,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun exportFiltersToFileAndClipboard() {
-        val json = filterStore.exportToJson()
+        val bookmarks = bookmarkStore.getBookmarks()
+        val json = filterStore.exportToJson(bookmarks)
         filterBackupJsonInput.setText(json)
 
         runCatching {
@@ -2147,8 +2574,13 @@ class MainActivity : AppCompatActivity() {
 
         FilterBackupFileHelper.exportToFile(this, json).fold(
             onSuccess = { savedPath ->
-                filterBackupStatusText.text = "내보내기 완료: $savedPath (클립보드에도 복사됨)"
-                Toast.makeText(this, "필터 내보내기 완료: $savedPath", Toast.LENGTH_LONG).show()
+                filterBackupStatusText.text =
+                    "내보내기 완료(즐겨찾기 ${bookmarks.size}개 포함): $savedPath (클립보드에도 복사됨)"
+                Toast.makeText(
+                    this,
+                    "필터·즐겨찾기(${bookmarks.size}개) 내보내기 완료: $savedPath",
+                    Toast.LENGTH_LONG
+                ).show()
             },
             onFailure = { err ->
                 val msg = err.message ?: "파일 저장 실패"
@@ -2177,13 +2609,22 @@ class MainActivity : AppCompatActivity() {
         replaceExisting: Boolean,
         sourceLabel: String
     ) {
-        filterStore.importFromJson(rawJson, replaceExisting).fold(
+        filterStore.importFromJson(
+            rawJson = rawJson,
+            replaceExisting = replaceExisting,
+            existingBookmarks = bookmarkStore.getBookmarks(),
+            onBookmarksApplied = { importedBookmarks ->
+                bookmarkStore.replaceBookmarks(importedBookmarks)
+                renderBookmarks()
+            }
+        ).fold(
             onSuccess = { summary ->
                 val modeLabel = if (replaceExisting) "덮어쓰기" else "병합"
                 val detail =
-                    "불러오기 완료($modeLabel · $sourceLabel): 도메인 ${summary.blockedDomainsCount}개, 선택규칙 ${summary.selectorRulesCount}개, 허용 ${summary.whitelistedSitesCount}개, 잠금 ${summary.lockedSitesCount}개"
+                    "불러오기 완료($modeLabel · $sourceLabel): 즐겨찾기 ${summary.bookmarksCount}개, 도메인 ${summary.blockedDomainsCount}개, 선택규칙 ${summary.selectorRulesCount}개, 허용 ${summary.whitelistedSitesCount}개, 잠금 ${summary.lockedSitesCount}개"
                 filterBackupStatusText.text = detail
                 Toast.makeText(this, detail, Toast.LENGTH_LONG).show()
+                renderBookmarks()
                 renderFilterPanel()
                 injectCosmeticFilters(webView.url)
                 injectRedirectProtection(webView.url)

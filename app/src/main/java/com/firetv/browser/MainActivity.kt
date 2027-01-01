@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.Message
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
@@ -31,6 +32,8 @@ import androidx.webkit.WebViewFeature
 import com.firetv.browser.adblock.AdBlockEngine
 import com.firetv.browser.adblock.BookmarkStore
 import com.firetv.browser.adblock.CustomFilterStore
+import com.firetv.browser.adblock.NavigationDecision
+import com.firetv.browser.adblock.RedirectGuard
 import com.firetv.browser.ime.KeyboardMode
 import com.firetv.browser.ime.KeyboardRequest
 import com.firetv.browser.ime.KoreanKeyboardOverlay
@@ -72,6 +75,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCloseToolbar: Button
     private lateinit var btnModeToggle: Button
     private lateinit var btnKoreanKeyboard: Button
+    private lateinit var btnRedirectGuard: Button
     private lateinit var btnPicker: Button
     private lateinit var btnFilterManager: Button
     private lateinit var btnVpnManager: Button
@@ -101,6 +105,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnCloseFilterPanel: Button
     private lateinit var btnToggleAdBlock: Button
     private lateinit var btnToggleWhitelist: Button
+    private lateinit var btnToggleRedirectGuard: Button
+    private lateinit var btnToggleSiteRedirectLock: Button
     private lateinit var customDomainInput: EditText
     private lateinit var btnAddCustomDomain: Button
     private lateinit var filterRulesContainer: LinearLayout
@@ -140,6 +146,10 @@ class MainActivity : AppCompatActivity() {
     private var customFullscreenView: View? = null
     private var customFullscreenCallback: WebChromeClient.CustomViewCallback? = null
 
+    @Volatile
+    private var currentPageHasVideo = false
+    private var lastExplicitNavigationTimeMs = 0L
+
     private var lastDpadKey = -1
     private var dpadRepeatBoost = 1f
     private var lastDpadTimeMs = 0L
@@ -149,6 +159,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingSeekRunnable: Runnable? = null
     private var hideOsdRunnable: Runnable? = null
     private var pendingWebInputCheckRunnable: Runnable? = null
+    private var videoCheckRunnable: Runnable? = null
 
     private val desktopUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -215,6 +226,7 @@ class MainActivity : AppCompatActivity() {
         btnCloseToolbar = findViewById(R.id.btnCloseToolbar)
         btnModeToggle = findViewById(R.id.btnModeToggle)
         btnKoreanKeyboard = findViewById(R.id.btnKoreanKeyboard)
+        btnRedirectGuard = findViewById(R.id.btnRedirectGuard)
         btnPicker = findViewById(R.id.btnPicker)
         btnFilterManager = findViewById(R.id.btnFilterManager)
         btnVpnManager = findViewById(R.id.btnVpnManager)
@@ -244,6 +256,8 @@ class MainActivity : AppCompatActivity() {
         btnCloseFilterPanel = findViewById(R.id.btnCloseFilterPanel)
         btnToggleAdBlock = findViewById(R.id.btnToggleAdBlock)
         btnToggleWhitelist = findViewById(R.id.btnToggleWhitelist)
+        btnToggleRedirectGuard = findViewById(R.id.btnToggleRedirectGuard)
+        btnToggleSiteRedirectLock = findViewById(R.id.btnToggleSiteRedirectLock)
         customDomainInput = findViewById(R.id.customDomainInput)
         btnAddCustomDomain = findViewById(R.id.btnAddCustomDomain)
         filterRulesContainer = findViewById(R.id.filterRulesContainer)
@@ -280,6 +294,8 @@ class MainActivity : AppCompatActivity() {
             builtInZoomControls = true
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
+            javaScriptCanOpenWindowsAutomatically = false
+            setSupportMultipleWindows(true)
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             if (filterStore.isDesktopMode()) {
                 userAgentString = desktopUserAgent
@@ -287,6 +303,38 @@ class MainActivity : AppCompatActivity() {
         }
 
         webView.webViewClient = object : WebViewClient() {
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                if (request == null || !request.isForMainFrame) return false
+                val targetUrl = request.url?.toString() ?: return false
+                val currentUrl = view?.url ?: cachedCurrentUrl
+                val withinGrace = (System.currentTimeMillis() - lastExplicitNavigationTimeMs) < 3500L
+                val decision = RedirectGuard.evaluateMainFrameNavigation(
+                    targetUrl = targetUrl,
+                    currentUrl = currentUrl,
+                    isRedirectGuardEnabled = filterStore.isRedirectGuardEnabled(),
+                    isCurrentSiteLocked = filterStore.isSiteRedirectLocked(currentUrl),
+                    isCurrentPageVideo = currentPageHasVideo,
+                    isFullscreenVideo = customFullscreenView != null,
+                    hasUserGesture = request.hasGesture(),
+                    isServerRedirect = request.isRedirect,
+                    isWithinExplicitNavGracePeriod = withinGrace,
+                    isBlockedByAdEngine = adBlockEngine.shouldBlock(targetUrl, currentUrl)
+                )
+                return when (decision) {
+                    NavigationDecision.Allow -> false
+                    is NavigationDecision.Block -> {
+                        adBlockEngine.recordBlocked()
+                        updateModeBadge()
+                        val hostLabel = decision.targetHost ?: "외부 사이트"
+                        showVideoOsd("🛡️ ${decision.reason}: $hostLabel")
+                        true
+                    }
+                }
+            }
+
             override fun shouldInterceptRequest(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -310,12 +358,17 @@ class MainActivity : AppCompatActivity() {
                 disableWebViewFocus()
                 pendingWebInputCheckRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingWebInputCheckRunnable = null
-                adBlockEngine.resetPageCount()
+                videoCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+                videoCheckRunnable = null
+                currentPageHasVideo = false
                 if (!url.isNullOrBlank()) {
+                    cachedCurrentUrl = url
                     urlInput.setText(url)
                 }
+                adBlockEngine.resetPageCount()
                 progressBar.visibility = View.VISIBLE
-                updateModeBadge()
+                injectRedirectProtection(url)
+                updateUiStates()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -323,19 +376,81 @@ class MainActivity : AppCompatActivity() {
                 disableWebViewFocus()
                 progressBar.visibility = View.GONE
                 if (!url.isNullOrBlank()) {
+                    cachedCurrentUrl = url
                     urlInput.setText(url)
                 }
                 injectCosmeticFilters(url)
-                updateModeBadge()
+                injectRedirectProtection(url)
+                refreshVideoPresence()
+                scheduleDelayedVideoPresenceCheck()
+                updateUiStates()
             }
         }
 
         webView.webChromeClient = object : WebChromeClient() {
+            override fun onCreateWindow(
+                view: WebView?,
+                isDialog: Boolean,
+                isUserGesture: Boolean,
+                resultMsg: Message?
+            ): Boolean {
+                val hit = view?.hitTestResult
+                val hitUrl = if (
+                    hit?.type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hit?.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                ) {
+                    hit.extra
+                } else {
+                    null
+                }
+                val currentUrl = view?.url ?: cachedCurrentUrl
+                val guardEnabled = filterStore.isRedirectGuardEnabled()
+                val siteLocked = filterStore.isSiteRedirectLocked(currentUrl)
+
+                // Pure JS window.open() popup or non-user-gesture new window -> block and stay on video page
+                if (!isUserGesture || hitUrl.isNullOrBlank()) {
+                    if (guardEnabled || siteLocked || currentPageHasVideo || customFullscreenView != null) {
+                        adBlockEngine.recordBlocked()
+                        updateModeBadge()
+                        showVideoOsd("🛡️ 광고 팝업/새창 이동 차단됨")
+                    }
+                    return false
+                }
+
+                val decision = RedirectGuard.evaluateMainFrameNavigation(
+                    targetUrl = hitUrl,
+                    currentUrl = currentUrl,
+                    isRedirectGuardEnabled = guardEnabled,
+                    isCurrentSiteLocked = siteLocked,
+                    isCurrentPageVideo = currentPageHasVideo,
+                    isFullscreenVideo = customFullscreenView != null,
+                    hasUserGesture = isUserGesture,
+                    isServerRedirect = false,
+                    isWithinExplicitNavGracePeriod = false,
+                    isBlockedByAdEngine = adBlockEngine.shouldBlock(hitUrl, currentUrl)
+                )
+                return when (decision) {
+                    is NavigationDecision.Block -> {
+                        adBlockEngine.recordBlocked()
+                        updateModeBadge()
+                        showVideoOsd("🛡️ 새창 외부 이동 차단: ${decision.targetHost ?: "외부"}")
+                        false
+                    }
+                    NavigationDecision.Allow -> {
+                        lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                        view?.loadUrl(hitUrl)
+                        false
+                    }
+                }
+            }
+
             override fun onProgressChanged(view: WebView?, newProgress: Int) {
                 progressBar.progress = newProgress
                 if (newProgress >= 100) {
                     progressBar.visibility = View.GONE
                     injectCosmeticFilters(view?.url)
+                    injectRedirectProtection(view?.url)
+                    refreshVideoPresence()
                 }
             }
 
@@ -344,6 +459,7 @@ class MainActivity : AppCompatActivity() {
                     callback?.onCustomViewHidden()
                     return
                 }
+                currentPageHasVideo = true
                 customFullscreenView = view
                 customFullscreenCallback = callback
                 fullscreenContainer.addView(view)
@@ -372,16 +488,54 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun injectRedirectProtection(url: String?) {
+        val targetUrl = url ?: cachedCurrentUrl
+        val guardOn = filterStore.isRedirectGuardEnabled()
+        val siteLocked = filterStore.isSiteRedirectLocked(targetUrl)
+        val root = RedirectGuard.extractRootDomain(RedirectGuard.extractHostPure(targetUrl))
+        val js = RedirectGuard.buildProtectionJs(
+            blockPopups = guardOn || siteLocked,
+            blockCrossSiteLinks = siteLocked,
+            pageRootDomain = root
+        )
+        webView.evaluateJavascript(js, null)
+    }
+
+    private fun refreshVideoPresence() {
+        webView.evaluateJavascript("window.__fireTvHasVideo ? window.__fireTvHasVideo() : false") { raw ->
+            if (raw?.contains("true") == true) {
+                currentPageHasVideo = true
+            }
+        }
+    }
+
+    private fun scheduleDelayedVideoPresenceCheck() {
+        videoCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        val r = Runnable {
+            videoCheckRunnable = null
+            refreshVideoPresence()
+        }
+        videoCheckRunnable = r
+        mainHandler.postDelayed(r, 1500L)
+    }
+
     private fun setupListeners() {
         btnBack.setOnClickListener {
-            if (webView.canGoBack()) webView.goBack()
+            if (webView.canGoBack()) {
+                lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                webView.goBack()
+            }
             closeToolbar()
         }
         btnForward.setOnClickListener {
-            if (webView.canGoForward()) webView.goForward()
+            if (webView.canGoForward()) {
+                lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                webView.goForward()
+            }
             closeToolbar()
         }
         btnReload.setOnClickListener {
+            lastExplicitNavigationTimeMs = System.currentTimeMillis()
             webView.reload()
             closeToolbar()
         }
@@ -410,6 +564,18 @@ class MainActivity : AppCompatActivity() {
         btnKoreanKeyboard.setOnClickListener {
             closeToolbar()
             openKoreanKeyboardForCurrentPage()
+        }
+        btnRedirectGuard.setOnClickListener {
+            val next = !filterStore.isRedirectGuardEnabled()
+            filterStore.setRedirectGuardEnabled(next)
+            injectRedirectProtection(webView.url)
+            updateUiStates()
+            Toast.makeText(
+                this,
+                if (next) "외부 강제이동 차단 켜짐 (동영상 이탈 방지)" else "외부 강제이동 차단 꺼짐",
+                Toast.LENGTH_SHORT
+            ).show()
+            closeToolbar()
         }
         btnPicker.setOnClickListener {
             closeToolbar()
@@ -526,6 +692,33 @@ class MainActivity : AppCompatActivity() {
                 renderFilterPanel()
                 injectCosmeticFilters(webView.url)
                 webView.reload()
+            }
+        }
+        btnToggleRedirectGuard.setOnClickListener {
+            val next = !filterStore.isRedirectGuardEnabled()
+            filterStore.setRedirectGuardEnabled(next)
+            injectRedirectProtection(webView.url)
+            renderFilterPanel()
+            updateUiStates()
+            Toast.makeText(
+                this,
+                if (next) "외부 강제이동 차단 켜짐" else "외부 강제이동 차단 꺼짐",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+        btnToggleSiteRedirectLock.setOnClickListener {
+            val host = AdBlockEngine.extractHost(webView.url)
+            if (host != null) {
+                val root = RedirectGuard.extractRootDomain(host) ?: host
+                val locked = filterStore.toggleRedirectLockedSite(host)
+                Toast.makeText(
+                    this,
+                    if (locked) "$root 외부 사이트 이동 완전 잠금됨" else "$root 외부 이동 잠금 해제됨",
+                    Toast.LENGTH_SHORT
+                ).show()
+                injectRedirectProtection(webView.url)
+                renderFilterPanel()
+                updateUiStates()
             }
         }
         btnAddCustomDomain.setOnClickListener {
@@ -885,6 +1078,7 @@ class MainActivity : AppCompatActivity() {
 
         hasLoadedAnyPage = true
         cachedCurrentUrl = targetUrl
+        lastExplicitNavigationTimeMs = System.currentTimeMillis()
         homePanel.visibility = View.GONE
         toolbarPanel.visibility = View.GONE
         filterPanel.visibility = View.GONE
@@ -1126,6 +1320,10 @@ class MainActivity : AppCompatActivity() {
         val enabled = filterStore.isAdBlockEnabled()
         btnToggleAdBlock.text = if (enabled) "광고 차단: 켜짐" else "광고 차단: 꺼짐"
 
+        val redirectGuardOn = filterStore.isRedirectGuardEnabled()
+        btnToggleRedirectGuard.text =
+            if (redirectGuardOn) "외부 강제이동 차단: 켜짐" else "외부 강제이동 차단: 꺼짐"
+
         val currentHost = AdBlockEngine.extractHost(webView.url)
         if (currentHost != null) {
             val isWhitelisted = filterStore.isSiteWhitelisted(currentHost)
@@ -1133,11 +1331,32 @@ class MainActivity : AppCompatActivity() {
             btnToggleWhitelist.text =
                 if (isWhitelisted) "$currentHost: 광고 허용 중 (클릭 시 차단)"
                 else "$currentHost: 광고 허용하기"
+
+            val root = RedirectGuard.extractRootDomain(currentHost) ?: currentHost
+            val isLocked = filterStore.isSiteRedirectLocked(currentHost)
+            btnToggleSiteRedirectLock.visibility = View.VISIBLE
+            btnToggleSiteRedirectLock.text =
+                if (isLocked) "$root: 외부이동 완전잠금 중 (클릭 시 해제)"
+                else "$root: 외부이동 완전잠금"
         } else {
             btnToggleWhitelist.visibility = View.GONE
+            btnToggleSiteRedirectLock.visibility = View.GONE
         }
 
         filterRulesContainer.removeAllViews()
+
+        val lockedSites = filterStore.getRedirectLockedSites().sorted()
+        if (lockedSites.isNotEmpty()) {
+            addSectionLabel("외부이동 완전잠금 사이트 (${lockedSites.size})")
+            lockedSites.forEach { site ->
+                addRuleRow("사이트 고정: $site (외부 사이트 이동 모두 차단)") {
+                    filterStore.removeRedirectLockedSite(site)
+                    injectRedirectProtection(webView.url)
+                    renderFilterPanel()
+                    updateUiStates()
+                }
+            }
+        }
 
         val customDomains = filterStore.getCustomBlockedDomains().sorted()
         if (customDomains.isNotEmpty()) {
@@ -1162,9 +1381,9 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        if (customDomains.isEmpty() && selectorRules.isEmpty()) {
+        if (lockedSites.isEmpty() && customDomains.isEmpty() && selectorRules.isEmpty()) {
             val empty = TextView(this).apply {
-                text = "아직 직접 추가한 차단 규칙이 없습니다.\n웹페이지에서 [메뉴 → 광고 직접 선택 차단]을 눌러 원하는 광고를 클릭해 차단해 보세요."
+                text = "아직 직접 추가한 차단 규칙이 없습니다.\n웹페이지에서 [메뉴 → 광고 직접 선택 차단]을 눌러 원하는 광고를 클릭해 차단하거나, 위 [외부이동 완전잠금]으로 특정 사이트에서 다른 사이트로 이동하지 못하게 고정할 수 있습니다."
                 setTextColor(getColor(R.color.tv_text_muted))
                 textSize = 13f
             }
@@ -1381,6 +1600,12 @@ class MainActivity : AppCompatActivity() {
         modeBadge.visibility =
             if (customFullscreenView == null && !koreanKeyboardOverlay.isOpen()) View.VISIBLE else View.GONE
         btnModeToggle.text = if (scrollMode) "모드: 스크롤" else "모드: 커서"
+        val currentSiteLocked = filterStore.isSiteRedirectLocked(webView.url ?: cachedCurrentUrl)
+        btnRedirectGuard.text = when {
+            currentSiteLocked -> "이탈차단: 사이트고정"
+            filterStore.isRedirectGuardEnabled() -> "이탈차단: 켜짐"
+            else -> "이탈차단: 꺼짐"
+        }
         btnDesktopToggle.text =
             if (filterStore.isDesktopMode()) "화면: PC 모드" else "화면: 모바일 모드"
         val vpnLabel = activeVpnProfile?.let { "VPN: ${it.countryLabel}" } ?: "VPN: 꺼짐"
@@ -1490,7 +1715,10 @@ class MainActivity : AppCompatActivity() {
             !isOverlayMenuVisible() &&
             customFullscreenView == null
         ) {
-            if (webView.canGoBack()) webView.goBack()
+            if (webView.canGoBack()) {
+                lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                webView.goBack()
+            }
             return true
         }
         if (keyCode == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD &&
@@ -1498,7 +1726,10 @@ class MainActivity : AppCompatActivity() {
             !isOverlayMenuVisible() &&
             customFullscreenView == null
         ) {
-            if (webView.canGoForward()) webView.goForward()
+            if (webView.canGoForward()) {
+                lastExplicitNavigationTimeMs = System.currentTimeMillis()
+                webView.goForward()
+            }
             return true
         }
 
@@ -1540,6 +1771,7 @@ class MainActivity : AppCompatActivity() {
                         return true
                     }
                     webView.canGoBack() -> {
+                        lastExplicitNavigationTimeMs = System.currentTimeMillis()
                         webView.goBack()
                         return true
                     }
@@ -1633,6 +1865,7 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         val rx = cursorOverlay.ratioX()
                         val ry = cursorOverlay.ratioY()
+                        refreshVideoPresence()
                         webView.evaluateJavascript(WebInputHelper.buildSnapshotActiveElementJs(), null)
                         cursorOverlay.dispatchTapTo(webView)
                         scheduleWebInputDetection(rx, ry)

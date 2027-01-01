@@ -38,6 +38,45 @@ class CustomFilterStore(context: Context) {
         prefs.edit().putBoolean(KEY_DESKTOP_MODE, enabled).apply()
     }
 
+    fun isRedirectGuardEnabled(): Boolean = prefs.getBoolean(KEY_REDIRECT_GUARD, true)
+
+    fun setRedirectGuardEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_REDIRECT_GUARD, enabled).apply()
+    }
+
+    fun getRedirectLockedSites(): Set<String> {
+        val raw = prefs.getStringSet(KEY_REDIRECT_LOCKED_SITES, emptySet()) ?: emptySet()
+        return raw.map { it.lowercase() }.toSet()
+    }
+
+    fun isSiteRedirectLocked(hostOrUrl: String?): Boolean {
+        if (hostOrUrl.isNullOrBlank()) return false
+        val host = if (hostOrUrl.contains("://")) RedirectGuard.extractHostPure(hostOrUrl) else hostOrUrl
+        val root = RedirectGuard.extractRootDomain(host) ?: return false
+        return getRedirectLockedSites().contains(root)
+    }
+
+    fun toggleRedirectLockedSite(host: String): Boolean {
+        val root = RedirectGuard.extractRootDomain(host) ?: return false
+        val current = getRedirectLockedSites().toMutableSet()
+        val nowLocked = if (current.contains(root)) {
+            current.remove(root)
+            false
+        } else {
+            current.add(root)
+            true
+        }
+        prefs.edit().putStringSet(KEY_REDIRECT_LOCKED_SITES, current).apply()
+        return nowLocked
+    }
+
+    fun removeRedirectLockedSite(rootDomain: String) {
+        val clean = rootDomain.trim().lowercase()
+        val current = getRedirectLockedSites().toMutableSet()
+        current.remove(clean)
+        prefs.edit().putStringSet(KEY_REDIRECT_LOCKED_SITES, current).apply()
+    }
+
     fun getWhitelistedSites(): Set<String> {
         val raw = prefs.getStringSet(KEY_WHITELIST, emptySet()) ?: emptySet()
         return raw.map { it.lowercase() }.toSet()
@@ -224,6 +263,8 @@ class CustomFilterStore(context: Context) {
     companion object {
         private const val KEY_ENABLED = "adblock_enabled"
         private const val KEY_DESKTOP_MODE = "desktop_mode"
+        private const val KEY_REDIRECT_GUARD = "redirect_guard_enabled"
+        private const val KEY_REDIRECT_LOCKED_SITES = "redirect_locked_sites"
         private const val KEY_WHITELIST = "whitelisted_sites"
         private const val KEY_CUSTOM_DOMAINS = "custom_blocked_domains"
         private const val KEY_SELECTORS_JSON = "custom_selectors_json"

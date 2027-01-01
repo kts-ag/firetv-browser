@@ -30,6 +30,11 @@ import androidx.webkit.WebViewFeature
 import com.firetv.browser.adblock.AdBlockEngine
 import com.firetv.browser.adblock.BookmarkStore
 import com.firetv.browser.adblock.CustomFilterStore
+import com.firetv.browser.ime.KeyboardMode
+import com.firetv.browser.ime.KeyboardRequest
+import com.firetv.browser.ime.KoreanKeyboardOverlay
+import com.firetv.browser.ime.WebInputHelper
+import com.firetv.browser.ime.WebInputInfo
 import com.firetv.browser.ui.CursorOverlayView
 import com.firetv.browser.vpn.LocalProxyRelay
 import com.firetv.browser.vpn.ProxyProtocol
@@ -65,6 +70,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnGo: Button
     private lateinit var btnCloseToolbar: Button
     private lateinit var btnModeToggle: Button
+    private lateinit var btnKoreanKeyboard: Button
     private lateinit var btnPicker: Button
     private lateinit var btnFilterManager: Button
     private lateinit var btnVpnManager: Button
@@ -115,6 +121,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnVpnBulkImport: Button
     private lateinit var vpnServersContainer: LinearLayout
 
+    private lateinit var koreanKeyboardOverlay: KoreanKeyboardOverlay
+
     private lateinit var filterStore: CustomFilterStore
     private lateinit var adBlockEngine: AdBlockEngine
     private lateinit var bookmarkStore: BookmarkStore
@@ -139,6 +147,7 @@ class MainActivity : AppCompatActivity() {
     private var pendingSeekKey: Int? = null
     private var pendingSeekRunnable: Runnable? = null
     private var hideOsdRunnable: Runnable? = null
+    private var pendingWebInputCheckRunnable: Runnable? = null
 
     private val desktopUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
@@ -191,6 +200,7 @@ class MainActivity : AppCompatActivity() {
         btnGo = findViewById(R.id.btnGo)
         btnCloseToolbar = findViewById(R.id.btnCloseToolbar)
         btnModeToggle = findViewById(R.id.btnModeToggle)
+        btnKoreanKeyboard = findViewById(R.id.btnKoreanKeyboard)
         btnPicker = findViewById(R.id.btnPicker)
         btnFilterManager = findViewById(R.id.btnFilterManager)
         btnVpnManager = findViewById(R.id.btnVpnManager)
@@ -240,6 +250,8 @@ class MainActivity : AppCompatActivity() {
         vpnBulkInput = findViewById(R.id.vpnBulkInput)
         btnVpnBulkImport = findViewById(R.id.btnVpnBulkImport)
         vpnServersContainer = findViewById(R.id.vpnServersContainer)
+
+        koreanKeyboardOverlay = findViewById(R.id.koreanKeyboardOverlay)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -280,6 +292,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                pendingWebInputCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+                pendingWebInputCheckRunnable = null
                 adBlockEngine.resetPageCount()
                 if (!url.isNullOrBlank()) {
                     urlInput.setText(url)
@@ -375,6 +389,10 @@ class MainActivity : AppCompatActivity() {
         btnModeToggle.setOnClickListener {
             toggleScrollMode()
             closeToolbar()
+        }
+        btnKoreanKeyboard.setOnClickListener {
+            closeToolbar()
+            openKoreanKeyboardForCurrentPage()
         }
         btnPicker.setOnClickListener {
             closeToolbar()
@@ -564,6 +582,251 @@ class MainActivity : AppCompatActivity() {
                 Toast.makeText(this, "${count}개 국가 서버가 등록되었습니다.", Toast.LENGTH_SHORT).show()
             } else {
                 Toast.makeText(this, "형식을 확인해 주세요 (예: 일본 | jp.whiskergalaxy.com | 1080)", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        setupBuiltInKoreanInputs()
+    }
+
+    private fun setupBuiltInKoreanInputs() {
+        bindKoreanKeyboardToEditText(
+            editText = homeSearchInput,
+            title = "홈 검색 / 주소 입력",
+            defaultMode = KeyboardMode.KOREAN,
+            submitLabel = "이동 / 검색 ↵",
+            onSubmitAction = { text -> navigateToInput(text) }
+        )
+        bindKoreanKeyboardToEditText(
+            editText = urlInput,
+            title = "주소창 / 한글 검색",
+            defaultMode = KeyboardMode.KOREAN,
+            submitLabel = "이동 / 검색 ↵",
+            onSubmitAction = { text -> navigateToInput(text) }
+        )
+        bindKoreanKeyboardToEditText(
+            editText = customDomainInput,
+            title = "차단 도메인 입력",
+            defaultMode = KeyboardMode.ENGLISH,
+            submitLabel = "도메인 추가 ↵",
+            onSubmitAction = { btnAddCustomDomain.performClick() }
+        )
+        bindKoreanKeyboardToEditText(
+            editText = vpnLabelInput,
+            title = "VPN 국가명 입력",
+            defaultMode = KeyboardMode.KOREAN,
+            submitLabel = "확인 ↵"
+        )
+        bindKoreanKeyboardToEditText(
+            editText = vpnHostInput,
+            title = "VPN 서버 호스트",
+            defaultMode = KeyboardMode.ENGLISH,
+            submitLabel = "확인 ↵"
+        )
+        bindKoreanKeyboardToEditText(
+            editText = vpnPortInput,
+            title = "VPN 포트 입력",
+            defaultMode = KeyboardMode.ENGLISH,
+            submitLabel = "확인 ↵"
+        )
+        bindKoreanKeyboardToEditText(
+            editText = vpnUserInput,
+            title = "프록시 Username",
+            defaultMode = KeyboardMode.ENGLISH,
+            submitLabel = "확인 ↵"
+        )
+        bindKoreanKeyboardToEditText(
+            editText = vpnPassInput,
+            title = "프록시 Password",
+            defaultMode = KeyboardMode.ENGLISH,
+            isPassword = true,
+            submitLabel = "확인 ↵"
+        )
+        bindKoreanKeyboardToEditText(
+            editText = vpnBulkInput,
+            title = "여러 국가 일괄 입력",
+            defaultMode = KeyboardMode.KOREAN,
+            submitLabel = "적용 ↵"
+        )
+    }
+
+    private fun bindKoreanKeyboardToEditText(
+        editText: EditText,
+        title: String,
+        defaultMode: KeyboardMode,
+        isPassword: Boolean = false,
+        submitLabel: String = "확인 ↵",
+        onSubmitAction: ((String) -> Unit)? = null
+    ) {
+        editText.showSoftInputOnFocus = false
+        editText.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus) {
+                editText.showSoftInputOnFocus = false
+            }
+        }
+        editText.setOnClickListener {
+            if (!koreanKeyboardOverlay.isOpen() && !editText.showSoftInputOnFocus) {
+                openKeyboardForEditText(editText, title, defaultMode, isPassword, submitLabel, onSubmitAction)
+            }
+        }
+        editText.setOnKeyListener { _, keyCode, event ->
+            if (!editText.showSoftInputOnFocus &&
+                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
+            ) {
+                if (event.action == KeyEvent.ACTION_UP && !koreanKeyboardOverlay.isOpen()) {
+                    openKeyboardForEditText(editText, title, defaultMode, isPassword, submitLabel, onSubmitAction)
+                }
+                true
+            } else {
+                false
+            }
+        }
+    }
+
+    private fun openKeyboardForEditText(
+        editText: EditText,
+        title: String,
+        defaultMode: KeyboardMode,
+        isPassword: Boolean,
+        submitLabel: String,
+        onSubmitAction: ((String) -> Unit)?
+    ) {
+        hideKeyboard()
+        koreanKeyboardOverlay.open(
+            KeyboardRequest(
+                title = title,
+                hint = editText.hint?.toString().orEmpty(),
+                initialText = editText.text?.toString().orEmpty(),
+                isPassword = isPassword,
+                defaultMode = defaultMode,
+                submitLabel = submitLabel,
+                showApplyButton = onSubmitAction != null,
+                showSystemImeButton = true,
+                onApply = { text ->
+                    editText.setText(text)
+                    editText.setSelection(text.length)
+                    updateUiStates()
+                    editText.requestFocus()
+                },
+                onSubmit = { text ->
+                    editText.setText(text)
+                    editText.setSelection(text.length)
+                    updateUiStates()
+                    if (onSubmitAction != null) {
+                        onSubmitAction(text)
+                    } else {
+                        editText.requestFocus()
+                    }
+                },
+                onCancel = {
+                    updateUiStates()
+                    editText.requestFocus()
+                },
+                onSwitchToSystemIme = {
+                    updateUiStates()
+                    editText.showSoftInputOnFocus = true
+                    editText.requestFocus()
+                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                    imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
+                }
+            )
+        )
+        updateUiStates()
+    }
+
+    private fun scheduleWebInputDetection(rx: Float, ry: Float) {
+        pendingWebInputCheckRunnable?.let { mainHandler.removeCallbacks(it) }
+        val runnable = Runnable {
+            pendingWebInputCheckRunnable = null
+            if (isOverlayMenuVisible() || customFullscreenView != null || pickerActive) {
+                return@Runnable
+            }
+            webView.evaluateJavascript(WebInputHelper.buildDetectInputAtRatioJs(rx, ry)) { raw ->
+                val info = WebInputHelper.parseWebInputInfo(raw) ?: return@evaluateJavascript
+                if (!isOverlayMenuVisible() && customFullscreenView == null && !pickerActive) {
+                    openKeyboardForWebInput(info)
+                }
+            }
+        }
+        pendingWebInputCheckRunnable = runnable
+        mainHandler.postDelayed(runnable, 160L)
+    }
+
+    private fun openKoreanKeyboardForCurrentPage() {
+        if (!hasLoadedAnyPage) {
+            openHomePanel()
+            openKeyboardForEditText(
+                editText = homeSearchInput,
+                title = "홈 검색 / 주소 입력",
+                defaultMode = KeyboardMode.KOREAN,
+                isPassword = false,
+                submitLabel = "이동 / 검색 ↵",
+                onSubmitAction = { text -> navigateToInput(text) }
+            )
+            return
+        }
+        webView.evaluateJavascript(WebInputHelper.buildFindFocusedOrSearchInputJs()) { raw ->
+            val info = WebInputHelper.parseWebInputInfo(raw)
+            if (info != null) {
+                openKeyboardForWebInput(info)
+            } else {
+                // Fallback: let the user search Google or navigate directly in Korean
+                koreanKeyboardOverlay.open(
+                    KeyboardRequest(
+                        title = "빠른 한글 검색 / 주소 이동",
+                        hint = "검색어 또는 웹사이트 주소 입력",
+                        initialText = "",
+                        defaultMode = KeyboardMode.KOREAN,
+                        submitLabel = "검색 / 이동 ↵",
+                        showApplyButton = false,
+                        showSystemImeButton = false,
+                        onApply = { updateUiStates() },
+                        onSubmit = { text ->
+                            updateUiStates()
+                            navigateToInput(text)
+                        },
+                        onCancel = { updateUiStates() }
+                    )
+                )
+                updateUiStates()
+            }
+        }
+    }
+
+    private fun openKeyboardForWebInput(info: WebInputInfo) {
+        hideKeyboard()
+        val label = if (info.placeholder.isNotBlank()) {
+            "웹 입력 · ${info.placeholder.take(18)}"
+        } else {
+            "웹페이지 한글 입력"
+        }
+        koreanKeyboardOverlay.open(
+            KeyboardRequest(
+                title = label,
+                hint = info.placeholder.ifBlank { "웹페이지에 입력할 내용 (한글/영문)" },
+                initialText = info.value,
+                isPassword = info.isPassword,
+                defaultMode = if (info.isPassword) KeyboardMode.ENGLISH else KeyboardMode.KOREAN,
+                submitLabel = if (info.isMultiline) "입력 완료 ↵" else "검색 / 전송 ↵",
+                showApplyButton = true,
+                showSystemImeButton = false,
+                onApply = { text ->
+                    applyTextToWebInput(text, submitEnter = false)
+                    updateUiStates()
+                },
+                onSubmit = { text ->
+                    applyTextToWebInput(text, submitEnter = !info.isMultiline)
+                    updateUiStates()
+                },
+                onCancel = { updateUiStates() }
+            )
+        )
+        updateUiStates()
+    }
+
+    private fun applyTextToWebInput(text: String, submitEnter: Boolean) {
+        webView.evaluateJavascript(WebInputHelper.buildApplyInputJs(text, submitEnter)) { raw ->
+            if (raw?.contains("missing") == true) {
+                Toast.makeText(this, "입력 대상을 찾지 못했습니다. 입력창을 다시 눌러 주세요.", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -997,10 +1260,12 @@ class MainActivity : AppCompatActivity() {
             toolbarPanel.visibility == View.VISIBLE ||
             filterPanel.visibility == View.VISIBLE ||
             vpnPanel.visibility == View.VISIBLE ||
-            pickerConfirmBar.visibility == View.VISIBLE
+            pickerConfirmBar.visibility == View.VISIBLE ||
+            koreanKeyboardOverlay.isOpen()
 
         cursorOverlay.cursorEnabled = !overlayOpen && !scrollMode && customFullscreenView == null
-        modeBadge.visibility = if (customFullscreenView == null) View.VISIBLE else View.GONE
+        modeBadge.visibility =
+            if (customFullscreenView == null && !koreanKeyboardOverlay.isOpen()) View.VISIBLE else View.GONE
         btnModeToggle.text = if (scrollMode) "모드: 스크롤" else "모드: 커서"
         btnDesktopToggle.text =
             if (filterStore.isDesktopMode()) "화면: PC 모드" else "화면: 모바일 모드"
@@ -1026,12 +1291,21 @@ class MainActivity : AppCompatActivity() {
             toolbarPanel.visibility == View.VISIBLE ||
             filterPanel.visibility == View.VISIBLE ||
             vpnPanel.visibility == View.VISIBLE ||
-            pickerConfirmBar.visibility == View.VISIBLE
+            pickerConfirmBar.visibility == View.VISIBLE ||
+            koreanKeyboardOverlay.isOpen()
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val keyCode = event.keyCode
         val action = event.action
+
+        // Built-in Korean keyboard takes top priority when open
+        if (koreanKeyboardOverlay.isOpen()) {
+            if (koreanKeyboardOverlay.handleRemoteKeyEvent(event)) {
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
 
         // Fullscreen video remote handling (Back exits, Play/Pause & Rewind/FF control video)
         if (customFullscreenView != null) {
@@ -1232,7 +1506,11 @@ class MainActivity : AppCompatActivity() {
                             }
                         }
                     } else {
+                        val rx = cursorOverlay.ratioX()
+                        val ry = cursorOverlay.ratioY()
+                        webView.evaluateJavascript(WebInputHelper.buildSnapshotActiveElementJs(), null)
                         cursorOverlay.dispatchTapTo(webView)
+                        scheduleWebInputDetection(rx, ry)
                     }
                 }
                 return true

@@ -17,13 +17,50 @@ class RedirectGuardTest {
     }
 
     @Test
-    fun blocksAdPopunderAndCrossSiteRedirectsOnVideoPage() {
+    fun immediatelyBlocksStripchatAndSuspiciousAdRedirects() {
         val res = RedirectGuard.evaluateMainFrameNavigation(
-            targetUrl = "https://spam-casino.xyz/offer?id=123",
-            currentUrl = "https://video-site.com/watch/ep1",
+            targetUrl = "https://stripchat.com/some-promo?aff_id=123",
+            currentUrl = "https://missav123.com/ko/abc-123",
+            isRedirectGuardEnabled = true,
+            isCurrentSiteLocked = false,
+            isCurrentPageVideo = false,
+            isFullscreenVideo = false,
+            hasUserGesture = true,
+            isServerRedirect = false,
+            isWithinExplicitNavGracePeriod = false,
+            isBlockedByAdEngine = false
+        )
+        assertTrue(res is NavigationDecision.Block)
+    }
+
+    @Test
+    fun promptsConfirmationForUnknownCrossSiteJumpOnVideoOrRegularSite() {
+        val res = RedirectGuard.evaluateMainFrameNavigation(
+            targetUrl = "https://unknown-promo-site.xyz/landing",
+            currentUrl = "https://missav123.com/ko/abc-123",
             isRedirectGuardEnabled = true,
             isCurrentSiteLocked = false,
             isCurrentPageVideo = true,
+            isFullscreenVideo = false,
+            hasUserGesture = true,
+            isServerRedirect = false,
+            isWithinExplicitNavGracePeriod = false,
+            isBlockedByAdEngine = false
+        )
+        assertTrue(res is NavigationDecision.PromptConfirm)
+        val prompt = res as NavigationDecision.PromptConfirm
+        assertEquals("unknown-promo-site.xyz", prompt.targetHost)
+        assertEquals("missav123.com", prompt.currentHost)
+    }
+
+    @Test
+    fun immediatelyBlocksCrossSiteJumpWhenCurrentSiteIsLocked() {
+        val res = RedirectGuard.evaluateMainFrameNavigation(
+            targetUrl = "https://unknown-promo-site.xyz/landing",
+            currentUrl = "https://missav123.com/ko/abc-123",
+            isRedirectGuardEnabled = true,
+            isCurrentSiteLocked = true,
+            isCurrentPageVideo = false,
             isFullscreenVideo = false,
             hasUserGesture = true,
             isServerRedirect = false,
@@ -36,8 +73,8 @@ class RedirectGuardTest {
     @Test
     fun allowsSameSiteEpisodeNavigationOnVideoPage() {
         val res = RedirectGuard.evaluateMainFrameNavigation(
-            targetUrl = "https://m.video-site.com/watch/ep2",
-            currentUrl = "https://www.video-site.com/watch/ep1",
+            targetUrl = "https://m.missav123.com/ko/next-video",
+            currentUrl = "https://missav123.com/ko/abc-123",
             isRedirectGuardEnabled = true,
             isCurrentSiteLocked = true,
             isCurrentPageVideo = true,
@@ -102,7 +139,7 @@ class RedirectGuardTest {
     }
 
     @Test
-    fun blocksKnownAdDomainEvenDuringExplicitGracePeriod() {
+    fun blocksKnownAdDomainEvenDuringExplicitGracePeriodWhenCrossSite() {
         val res = RedirectGuard.evaluateMainFrameNavigation(
             targetUrl = "https://popads.net/click",
             currentUrl = "https://video-site.com/watch/1",

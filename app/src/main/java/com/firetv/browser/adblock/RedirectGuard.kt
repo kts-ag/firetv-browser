@@ -227,6 +227,11 @@ object RedirectGuard {
         val rootLiteral = pageRootDomain?.replace("'", "") ?: ""
         return """
             (function() {
+                if (location.pathname.indexOf('/cdn-cgi/challenge-platform') !== -1 ||
+                    document.getElementById('challenge-form') ||
+                    document.querySelector('iframe[src*="challenges.cloudflare.com"], .cf-turnstile')) {
+                    return;
+                }
                 var BLOCK_POPUPS = ${if (blockPopups) "true" else "false"};
                 var BLOCK_CROSS = ${if (blockCrossSiteLinks) "true" else "false"};
                 var PAGE_ROOT = '$rootLiteral';
@@ -246,8 +251,11 @@ object RedirectGuard {
 
                 function isCrossSiteUrl(urlStr) {
                     if (!urlStr || !PAGE_ROOT) return false;
+                    var trimmed = String(urlStr).trim();
+                    if (!trimmed || trimmed.charAt(0) === '#') return false;
+                    if (/^javascript:/i.test(trimmed)) return false;
                     try {
-                        var u = new URL(urlStr, window.location.href);
+                        var u = new URL(trimmed, window.location.href);
                         if (u.protocol !== 'http:' && u.protocol !== 'https:') return true;
                         return getRoot(u.hostname) !== PAGE_ROOT;
                     } catch (e) {
@@ -271,7 +279,8 @@ object RedirectGuard {
                                 if (src.indexOf('doubleclick') === -1 &&
                                     src.indexOf('googlesyndication') === -1 &&
                                     src.indexOf('adfit') === -1 &&
-                                    src.indexOf('taboola') === -1) {
+                                    src.indexOf('taboola') === -1 &&
+                                    src.indexOf('cloudflare') === -1) {
                                     return true;
                                 }
                             }
@@ -289,22 +298,49 @@ object RedirectGuard {
                 if (!window.__fireTvRedirectGuardInstalled) {
                     window.__fireTvRedirectGuardInstalled = true;
 
-                    // 1. Safe window.open override
+                    // 1. Safe window.open override: navigate same-site URLs cleanly, block external/empty popups
                     var origOpen = window.open;
                     window.open = function(url, name, specs) {
                         var cfg = window.__fireTvGuardConfig || {};
+                        var urlStr = url ? String(url).trim() : '';
+                        if (urlStr && urlStr !== 'about:blank' && !/^javascript:/i.test(urlStr) && !isCrossSiteUrl(urlStr)) {
+                            window.location.assign(urlStr);
+                            return window;
+                        }
                         if (cfg.blockPopups) {
-                            var cross = !url || isCrossSiteUrl(String(url));
-                            if (cross || cfg.blockCross || window.__fireTvHasVideo()) {
-                                return {
-                                    closed: false,
-                                    close: function() { this.closed = true; },
-                                    focus: function() {},
-                                    blur: function() {},
-                                    postMessage: function() {},
-                                    location: { href: String(url || '') }
-                                };
+                            var locObj = {
+                                replace: function(v) { this.href = v; },
+                                assign: function(v) { this.href = v; }
+                            };
+                            try {
+                                Object.defineProperty(locObj, 'href', {
+                                    get: function() { return urlStr; },
+                                    set: function(v) {
+                                        var next = v ? String(v).trim() : '';
+                                        if (next && next !== 'about:blank' && !/^javascript:/i.test(next) && !isCrossSiteUrl(next)) {
+                                            window.location.assign(next);
+                                        }
+                                    }
+                                });
+                            } catch (e) {
+                                locObj.href = urlStr;
                             }
+                            var stub = {
+                                closed: false,
+                                close: function() { this.closed = true; },
+                                focus: function() {},
+                                blur: function() {},
+                                postMessage: function() {}
+                            };
+                            try {
+                                Object.defineProperty(stub, 'location', {
+                                    get: function() { return locObj; },
+                                    set: function(v) { locObj.href = v; }
+                                });
+                            } catch (e) {
+                                stub.location = locObj;
+                            }
+                            return stub;
                         }
                         return origOpen ? origOpen.apply(window, arguments) : null;
                     };

@@ -6,6 +6,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.os.SystemClock
 import android.util.AttributeSet
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
 
@@ -89,13 +90,63 @@ class CursorOverlayView @JvmOverloads constructor(
     fun isNearBottomEdge(): Boolean = height > 0 && cursorY > height * 0.92f
 
     fun dispatchTapTo(target: View) {
-        val now = SystemClock.uptimeMillis()
-        val down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, cursorX, cursorY, 0)
-        val up = MotionEvent.obtain(now, now + 45, MotionEvent.ACTION_UP, cursorX, cursorY, 0)
+        val tapX = cursorX
+        val tapY = cursorY
+        val downTime = SystemClock.uptimeMillis()
+        val props = arrayOf(
+            MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+        )
+        val coords = arrayOf(
+            MotionEvent.PointerCoords().apply {
+                x = tapX
+                y = tapY
+                pressure = 1.0f
+                size = 0.1f
+            }
+        )
+        val down = MotionEvent.obtain(
+            downTime,
+            downTime,
+            MotionEvent.ACTION_DOWN,
+            1,
+            props,
+            coords,
+            0,
+            0,
+            1f,
+            1f,
+            0,
+            0,
+            InputDevice.SOURCE_TOUCHSCREEN,
+            0
+        )
         target.dispatchTouchEvent(down)
-        target.dispatchTouchEvent(up)
         down.recycle()
-        up.recycle()
+
+        postDelayed({
+            val upTime = SystemClock.uptimeMillis()
+            val up = MotionEvent.obtain(
+                downTime,
+                upTime,
+                MotionEvent.ACTION_UP,
+                1,
+                props,
+                coords,
+                0,
+                0,
+                1f,
+                1f,
+                0,
+                0,
+                InputDevice.SOURCE_TOUCHSCREEN,
+                0
+            )
+            target.dispatchTouchEvent(up)
+            up.recycle()
+        }, 65L)
     }
 
     override fun onDraw(canvas: Canvas) {

@@ -177,4 +177,17 @@ class RedirectGuardTest {
         assertTrue(RedirectGuard.isSameSite("https://a.site.co.kr/1", "https://b.site.co.kr/2"))
         assertFalse(RedirectGuard.isSameSite("https://site.co.kr/1", "https://other.co.kr/2"))
     }
+
+    @Test
+    fun buildProtectionJs_skipsCloudflareChallengeAndAllowsSameSiteOpen() {
+        val js = RedirectGuard.buildProtectionJs(
+            blockPopups = true,
+            blockCrossSiteLinks = false,
+            pageRootDomain = "yasyadong05.tv"
+        )
+        assertTrue(js.contains("challenges.cloudflare.com"))
+        assertTrue(js.contains("/cdn-cgi/challenge-platform"))
+        assertTrue(js.contains("window.location.assign(urlStr)"))
+        assertTrue(js.contains("^javascript:"))
+    }
 }

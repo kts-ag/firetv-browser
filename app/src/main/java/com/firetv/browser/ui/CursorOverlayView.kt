@@ -100,7 +100,13 @@ class CursorOverlayView @JvmOverloads constructor(
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        if (!cursorEnabled || !initialized) return
+        if (!cursorEnabled) return
+        if (!initialized && width > 0 && height > 0) {
+            cursorX = width / 2f
+            cursorY = height / 2f
+            initialized = true
+        }
+        if (!initialized) return
 
         val radius = 10f * density
         // Soft drop shadow

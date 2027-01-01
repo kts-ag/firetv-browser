@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.WebChromeClient
@@ -170,6 +171,19 @@ class MainActivity : AppCompatActivity() {
             activateVpnProfile(saved, reloadWeb = false)
         }
         updateUiStates()
+        homePanel.post {
+            ensureActiveOverlayHasFocus()
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            updateOverlayFocusability()
+            if (isOverlayMenuVisible()) {
+                ensureActiveOverlayHasFocus()
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -256,6 +270,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun setupWebView() {
+        disableWebViewFocus()
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -292,6 +307,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                 super.onPageStarted(view, url, favicon)
+                disableWebViewFocus()
                 pendingWebInputCheckRunnable?.let { mainHandler.removeCallbacks(it) }
                 pendingWebInputCheckRunnable = null
                 adBlockEngine.resetPageCount()
@@ -304,6 +320,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 super.onPageFinished(view, url)
+                disableWebViewFocus()
                 progressBar.visibility = View.GONE
                 if (!url.isNullOrBlank()) {
                     urlInput.setText(url)
@@ -669,16 +686,31 @@ class MainActivity : AppCompatActivity() {
             }
         }
         editText.setOnKeyListener { _, keyCode, event ->
-            if (!editText.showSoftInputOnFocus &&
-                (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER)
-            ) {
-                if (event.action == KeyEvent.ACTION_UP && !koreanKeyboardOverlay.isOpen()) {
-                    openKeyboardForEditText(editText, title, defaultMode, isPassword, submitLabel, onSubmitAction)
+            if (!editText.showSoftInputOnFocus) {
+                when (keyCode) {
+                    KeyEvent.KEYCODE_DPAD_CENTER,
+                    KeyEvent.KEYCODE_ENTER,
+                    KeyEvent.KEYCODE_NUMPAD_ENTER,
+                    KeyEvent.KEYCODE_BUTTON_A -> {
+                        if (event.action == KeyEvent.ACTION_UP && !koreanKeyboardOverlay.isOpen()) {
+                            openKeyboardForEditText(editText, title, defaultMode, isPassword, submitLabel, onSubmitAction)
+                        }
+                        return@setOnKeyListener true
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT,
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) {
+                            val dir = if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) View.FOCUS_LEFT else View.FOCUS_RIGHT
+                            val next = editText.focusSearch(dir)
+                            if (next != null && next !== editText) {
+                                focusViewForTv(next)
+                            }
+                        }
+                        return@setOnKeyListener true
+                    }
                 }
-                true
-            } else {
-                false
             }
+            false
         }
     }
 
@@ -691,6 +723,7 @@ class MainActivity : AppCompatActivity() {
         onSubmitAction: ((String) -> Unit)?
     ) {
         hideKeyboard()
+        koreanKeyboardOverlay.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         koreanKeyboardOverlay.open(
             KeyboardRequest(
                 title = title,
@@ -705,7 +738,7 @@ class MainActivity : AppCompatActivity() {
                     editText.setText(text)
                     editText.setSelection(text.length)
                     updateUiStates()
-                    editText.requestFocus()
+                    focusViewForTv(editText)
                 },
                 onSubmit = { text ->
                     editText.setText(text)
@@ -714,23 +747,24 @@ class MainActivity : AppCompatActivity() {
                     if (onSubmitAction != null) {
                         onSubmitAction(text)
                     } else {
-                        editText.requestFocus()
+                        focusViewForTv(editText)
                     }
                 },
                 onCancel = {
                     updateUiStates()
-                    editText.requestFocus()
+                    focusViewForTv(editText)
                 },
                 onSwitchToSystemIme = {
                     updateUiStates()
                     editText.showSoftInputOnFocus = true
-                    editText.requestFocus()
+                    focusViewForTv(editText)
                     val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
                     imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT)
                 }
             )
         )
         updateUiStates()
+        koreanKeyboardOverlay.focusDefaultKey()
     }
 
     private fun scheduleWebInputDetection(rx: Float, ry: Float) {
@@ -770,6 +804,7 @@ class MainActivity : AppCompatActivity() {
                 openKeyboardForWebInput(info)
             } else {
                 // Fallback: let the user search Google or navigate directly in Korean
+                koreanKeyboardOverlay.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
                 koreanKeyboardOverlay.open(
                     KeyboardRequest(
                         title = "빠른 한글 검색 / 주소 이동",
@@ -788,6 +823,7 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
                 updateUiStates()
+                koreanKeyboardOverlay.focusDefaultKey()
             }
         }
     }
@@ -799,6 +835,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             "웹페이지 한글 입력"
         }
+        koreanKeyboardOverlay.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         koreanKeyboardOverlay.open(
             KeyboardRequest(
                 title = label,
@@ -821,6 +858,7 @@ class MainActivity : AppCompatActivity() {
             )
         )
         updateUiStates()
+        koreanKeyboardOverlay.focusDefaultKey()
     }
 
     private fun applyTextToWebInput(text: String, submitEnter: Boolean) {
@@ -835,6 +873,9 @@ class MainActivity : AppCompatActivity() {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
         hideKeyboard()
+        if (koreanKeyboardOverlay.isOpen()) {
+            koreanKeyboardOverlay.close(notifyCancel = false)
+        }
 
         val targetUrl = when {
             trimmed.startsWith("http://") || trimmed.startsWith("https://") -> trimmed
@@ -847,6 +888,7 @@ class MainActivity : AppCompatActivity() {
         homePanel.visibility = View.GONE
         toolbarPanel.visibility = View.GONE
         filterPanel.visibility = View.GONE
+        vpnPanel.visibility = View.GONE
         webView.loadUrl(targetUrl)
         updateUiStates()
     }
@@ -858,9 +900,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun openToolbar() {
         toolbarPanel.visibility = View.VISIBLE
-        cursorOverlay.cursorEnabled = false
         urlInput.setText(webView.url ?: "")
-        btnBack.requestFocus()
+        updateUiStates()
+        focusViewForTv(btnBack)
     }
 
     private fun closeToolbar() {
@@ -877,15 +919,15 @@ class MainActivity : AppCompatActivity() {
         renderBookmarks()
         btnHomeResumeWeb.visibility = if (hasLoadedAnyPage) View.VISIBLE else View.GONE
         homePanel.visibility = View.VISIBLE
-        cursorOverlay.cursorEnabled = false
-        homeSearchInput.requestFocus()
+        updateUiStates()
+        focusViewForTv(homeSearchInput)
     }
 
     private fun openFilterPanel() {
         renderFilterPanel()
         filterPanel.visibility = View.VISIBLE
-        cursorOverlay.cursorEnabled = false
-        btnToggleAdBlock.requestFocus()
+        updateUiStates()
+        focusViewForTv(btnToggleAdBlock)
     }
 
     private fun openVpnPanel() {
@@ -897,8 +939,8 @@ class MainActivity : AppCompatActivity() {
         }
         renderVpnPanel()
         vpnPanel.visibility = View.VISIBLE
-        cursorOverlay.cursorEnabled = false
-        btnCloseVpnPanel.requestFocus()
+        updateUiStates()
+        focusViewForTv(btnCloseVpnPanel)
     }
 
     private fun renderVpnPanel() {
@@ -1239,7 +1281,8 @@ class MainActivity : AppCompatActivity() {
             btnBlockIframeDomain.visibility = View.GONE
         }
         pickerConfirmBar.visibility = View.VISIBLE
-        btnBlockBroad.requestFocus()
+        updateUiStates()
+        focusViewForTv(btnBlockBroad)
     }
 
     private fun applySelectorBlock(selector: String) {
@@ -1255,6 +1298,76 @@ class MainActivity : AppCompatActivity() {
         updateUiStates()
     }
 
+    private fun disableWebViewFocus() {
+        webView.isFocusable = false
+        webView.isFocusableInTouchMode = false
+        webView.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        if (webView.hasFocus()) {
+            webView.clearFocus()
+        }
+    }
+
+    private fun activeOverlayContainer(): ViewGroup? {
+        return when {
+            koreanKeyboardOverlay.isOpen() -> koreanKeyboardOverlay
+            pickerConfirmBar.visibility == View.VISIBLE -> pickerConfirmBar
+            vpnPanel.visibility == View.VISIBLE -> vpnPanel
+            filterPanel.visibility == View.VISIBLE -> filterPanel
+            toolbarPanel.visibility == View.VISIBLE -> toolbarPanel
+            homePanel.visibility == View.VISIBLE -> homePanel
+            else -> null
+        }
+    }
+
+    private fun updateOverlayFocusability() {
+        disableWebViewFocus()
+        val active = activeOverlayContainer()
+        val panels = listOf<ViewGroup>(
+            homePanel,
+            toolbarPanel,
+            pickerConfirmBar,
+            filterPanel,
+            vpnPanel,
+            koreanKeyboardOverlay
+        )
+        panels.forEach { panel ->
+            panel.descendantFocusability = if (panel === active) {
+                ViewGroup.FOCUS_AFTER_DESCENDANTS
+            } else {
+                ViewGroup.FOCUS_BLOCK_DESCENDANTS
+            }
+        }
+    }
+
+    private fun isDescendantOf(child: View?, parent: ViewGroup): Boolean {
+        var cur: View? = child
+        while (cur != null) {
+            if (cur === parent) return true
+            cur = cur.parent as? View
+        }
+        return false
+    }
+
+    private fun focusViewForTv(view: View?): Boolean {
+        if (view == null || view.visibility != View.VISIBLE) return false
+        return view.requestFocus() || view.requestFocusFromTouch()
+    }
+
+    private fun ensureActiveOverlayHasFocus(): Boolean {
+        val active = activeOverlayContainer() ?: return false
+        updateOverlayFocusability()
+        if (isDescendantOf(currentFocus, active)) return true
+        return when (active) {
+            koreanKeyboardOverlay -> koreanKeyboardOverlay.focusDefaultKey()
+            pickerConfirmBar -> focusViewForTv(btnBlockBroad)
+            vpnPanel -> focusViewForTv(btnCloseVpnPanel)
+            filterPanel -> focusViewForTv(btnToggleAdBlock)
+            toolbarPanel -> focusViewForTv(urlInput) || focusViewForTv(btnBack)
+            homePanel -> focusViewForTv(homeSearchInput) || focusViewForTv(btnHomeSearchGo) || focusViewForTv(btnHomeVpn)
+            else -> false
+        }
+    }
+
     private fun updateUiStates() {
         val overlayOpen = homePanel.visibility == View.VISIBLE ||
             toolbarPanel.visibility == View.VISIBLE ||
@@ -1263,6 +1376,7 @@ class MainActivity : AppCompatActivity() {
             pickerConfirmBar.visibility == View.VISIBLE ||
             koreanKeyboardOverlay.isOpen()
 
+        updateOverlayFocusability()
         cursorOverlay.cursorEnabled = !overlayOpen && !scrollMode && customFullscreenView == null
         modeBadge.visibility =
             if (customFullscreenView == null && !koreanKeyboardOverlay.isOpen()) View.VISIBLE else View.GONE
@@ -1303,6 +1417,10 @@ class MainActivity : AppCompatActivity() {
         if (koreanKeyboardOverlay.isOpen()) {
             if (koreanKeyboardOverlay.handleRemoteKeyEvent(event)) {
                 return true
+            }
+            if (!isDescendantOf(currentFocus, koreanKeyboardOverlay)) {
+                koreanKeyboardOverlay.focusDefaultKey()
+                if (action == KeyEvent.ACTION_DOWN) return true
             }
             return super.dispatchKeyEvent(event)
         }
@@ -1434,8 +1552,13 @@ class MainActivity : AppCompatActivity() {
             return true
         }
 
-        // When any UI panel is visible, let Android standard D-Pad focus navigation handle it
+        // When any UI panel is visible, guarantee focus is inside the active overlay before D-Pad navigation
         if (isOverlayMenuVisible()) {
+            val active = activeOverlayContainer()
+            if (active != null && !isDescendantOf(currentFocus, active)) {
+                ensureActiveOverlayHasFocus()
+                if (action == KeyEvent.ACTION_DOWN) return true
+            }
             return super.dispatchKeyEvent(event)
         }
 
@@ -1487,7 +1610,9 @@ class MainActivity : AppCompatActivity() {
             }
 
             KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER -> {
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
                 if (action == KeyEvent.ACTION_UP) {
                     if (pickerActive) {
                         val rx = cursorOverlay.ratioX()

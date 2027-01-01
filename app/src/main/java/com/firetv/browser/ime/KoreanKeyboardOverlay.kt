@@ -110,9 +110,15 @@ class KoreanKeyboardOverlay @JvmOverloads constructor(
 
         visibility = View.VISIBLE
         // Focus center key ('ㅎ' / 'g') so all keys are within a few D-Pad presses
+        focusDefaultKey()
         post {
-            charRows[2].getOrNull(4)?.requestFocus()
+            focusDefaultKey()
         }
+    }
+
+    fun focusDefaultKey(): Boolean {
+        val target = charRows[2].getOrNull(4) ?: return false
+        return target.requestFocus() || target.requestFocusFromTouch()
     }
 
     fun close(notifyCancel: Boolean = false) {
